@@ -5,7 +5,6 @@ let plannerRecords = [];
 let plannerPriceCharts = new Map();
 let plannerExpandedItems = new Set();
 let plannerEventReturnFocus = null;
-const PLANNER_TIMELINE_PREVIEW_COUNT = 3;
 const PLANNER_OUTLOOK_RANGES = {
     '6-months': { label: '6 months', months: 6 },
     '12-months': { label: '12 months', months: 12 },
@@ -38,6 +37,10 @@ function plannerDateFromParts(year, month, day) {
 }
 
 function plannerGetOccurrences(event, year, month) {
+    if (!plannerIsValidDate(event?.startDate) || (event.endDate && !plannerIsValidDate(event.endDate))) {
+        console.warn('Planner skipped an event with a missing or invalid date:', event);
+        return [];
+    }
     const startDate = parseDateLocal(event.startDate);
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0);
@@ -86,101 +89,133 @@ function plannerDestroyCharts() {
     plannerPriceCharts.clear();
 }
 
-function plannerRenderTimeline(occurrences) {
-    const timeline = document.getElementById('planner-timeline');
-    if (!timeline) return;
-
-    if (!occurrences.length) {
-        timeline.innerHTML = `
-            <div class="planner-empty-state">
-              <i class="fas fa-calendar-plus" aria-hidden="true"></i>
-              <strong>No events planned for this month</strong>
-              <span>Add a one-time or repeating event to start your timeline.</span>
-            </div>`;
-        return;
-    }
-
-    const grouped = new Map();
-    occurrences.slice().sort((left, right) => left.date.localeCompare(right.date))
-        .forEach((occurrence, index) => {
-            if (!grouped.has(occurrence.date)) grouped.set(occurrence.date, []);
-            grouped.get(occurrence.date).push({ ...occurrence, index });
-    });
-
-    const dayMarkup = Array.from(grouped.entries())
-        .map(([dateString, dayOccurrences]) => {
-            const date = parseDateLocal(dateString);
-            const formattedDate = date.toLocaleDateString('en-US', {
-                weekday: 'short',
-                month: 'short',
-                day: 'numeric'
-            });
-            const rows = dayOccurrences.map(({ event, index }) => `
-              <div class="planner-event-row ${event.type}" data-event-index="${index}" ${index >= PLANNER_TIMELINE_PREVIEW_COUNT ? 'hidden' : ''}>
-                <span class="planner-event-kind ${event.type}" aria-hidden="true">
-                  <i class="fas ${event.type === 'income' ? 'fa-arrow-down' : 'fa-arrow-up'}"></i>
-                </span>
-                <div class="planner-event-copy">
-                  <div class="planner-event-main-line">
-                    <strong>${plannerEscape(event.title)}</strong>
-                    <strong class="planner-event-amount ${event.type}">
-                      ${event.type === 'income' ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}
-                    </strong>
-                  </div>
-                  <span>${plannerEscape(plannerFrequencyLabel(event))}</span>
-                </div>
-                <div class="planner-event-actions">
-                  <button type="button" class="btn-icon" data-edit-event="${event.id}" aria-label="Edit ${plannerEscape(event.title)}">
-                    <i class="fas fa-pen"></i>
-                  </button>
-                  <button type="button" class="btn-icon" data-delete-event="${event.id}" aria-label="Delete ${plannerEscape(event.title)}">
-                    <i class="fas fa-trash"></i>
-                  </button>
-                </div>
-              </div>`).join('');
-            const hasVisibleEvent = dayOccurrences.some(({ index }) => index < PLANNER_TIMELINE_PREVIEW_COUNT);
-            return `
-              <div class="planner-day" ${hasVisibleEvent ? '' : 'hidden'}>
-                <div class="planner-day-date">
-                  <span class="planner-timeline-dot" aria-hidden="true"></span>
-                  <time datetime="${plannerEscape(dateString)}">${plannerEscape(formattedDate)}</time>
-                </div>
-                <div class="planner-day-events">${rows}</div>
-              </div>`;
-        }).join('');
-
-    const remainingCount = Math.max(0, occurrences.length - PLANNER_TIMELINE_PREVIEW_COUNT);
-    const toggleButton = remainingCount
-        ? `<button type="button" class="btn btn-outline show-more-btn planner-timeline-toggle" aria-expanded="false">
-             <i class="fas fa-chevron-down" aria-hidden="true"></i> Show ${remainingCount} more
-           </button>`
-        : '';
-    timeline.innerHTML = `${dayMarkup}${toggleButton}`;
-
-    const toggle = timeline.querySelector('.planner-timeline-toggle');
-    if (toggle) {
-        toggle.addEventListener('click', () => {
-            const expanded = toggle.getAttribute('aria-expanded') !== 'true';
-            timeline.querySelectorAll('.planner-day').forEach(day => {
-                day.querySelectorAll('.planner-event-row').forEach(row => {
-                    row.hidden = !expanded && Number(row.dataset.eventIndex) >= PLANNER_TIMELINE_PREVIEW_COUNT;
-                });
-                day.hidden = !expanded && !day.querySelector('.planner-event-row:not([hidden])');
-            });
-            toggle.setAttribute('aria-expanded', String(expanded));
-            toggle.innerHTML = expanded
-                ? '<i class="fas fa-chevron-up" aria-hidden="true"></i> Show less'
-                : `<i class="fas fa-chevron-down" aria-hidden="true"></i> Show ${remainingCount} more`;
-        });
-    }
+function plannerIsValidDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = parseDateLocal(value);
+    return !Number.isNaN(date.getTime()) &&
+        date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
 }
 
-function plannerRenderKpis(occurrences) {
+function plannerGetMonthOccurrences(events, year, month) {
+    return events.flatMap(event => plannerGetOccurrences(event, year, month))
+        .sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function plannerGetTotals(occurrences) {
     const income = occurrences.reduce((sum, occurrence) =>
         occurrence.event.type === 'income' ? sum + Number(occurrence.event.amount || 0) : sum, 0);
     const expenses = occurrences.reduce((sum, occurrence) =>
         occurrence.event.type === 'expense' ? sum + Number(occurrence.event.amount || 0) : sum, 0);
-    const remaining = income - expenses;
+    return { income, expenses, remaining: income - expenses };
+}
+
+function plannerSyncMonthControls(year, month) {
+    plannerSelectedMonth = `${year}-${String(month).padStart(2, '0')}`;
+    const monthInput = document.getElementById('planner-month');
+    if (monthInput) monthInput.value = plannerSelectedMonth;
+    const monthDisplay = document.getElementById('current-month-display');
+    if (monthDisplay) {
+        monthDisplay.textContent = new Date(year, month - 1)
+            .toLocaleString('default', { month: 'short', year: 'numeric' });
+    }
+}
+
+function plannerBuildCalendarOptions(year, month, occurrences, totals) {
+    const items = occurrences.map(({ date, event }) => ({
+        id: event.id,
+        date,
+        name: event.title,
+        amount: Number(event.amount) || 0,
+        type: event.type,
+        frequency: event.frequency,
+        recurrence: plannerFrequencyLabel(event)
+    }));
+    return {
+        year,
+        month,
+        items,
+        colorRules: { income: 'income', expense: 'expense' },
+        statuses: false,
+        showStatus: false,
+        showTypeDetails: true,
+        formatCurrency,
+        emptyMessage: 'No events planned for this month.',
+        summary: [
+            { label: 'Income', value: `+$${formatCurrency(totals.income)}`, amount: true },
+            { label: 'Expenses', value: `−$${formatCurrency(totals.expenses)}`, amount: true },
+            { label: 'Net', value: `${totals.remaining < 0 ? '−' : '+'}$${formatCurrency(Math.abs(totals.remaining))}`, amount: true }
+        ],
+        legend: [
+            { tone: 'income', label: 'Planned income' },
+            { tone: 'expense', label: 'Planned expense' },
+            { tone: 'split', label: 'Both' }
+        ],
+        actions: [
+            {
+                id: 'edit',
+                label: 'Edit',
+                icon: 'fa-pen',
+                tone: 'primary',
+                closeCardBeforeSelect: true,
+                onSelect: item => plannerEditEvent(item.id)
+            },
+            {
+                id: 'delete',
+                label: 'Delete',
+                icon: 'fa-trash',
+                tone: 'danger',
+                closeCardBeforeSelect: true,
+                onSelect: item => plannerDeleteEvent(item.id)
+            }
+        ],
+        onMonthChange: ({ year: nextYear, month: nextMonth }) => {
+            plannerSyncMonthControls(nextYear, nextMonth);
+            const nextOccurrences = plannerGetMonthOccurrences(plannerEvents, nextYear, nextMonth);
+            const nextTotals = plannerGetTotals(nextOccurrences);
+            plannerRenderKpis(nextOccurrences, nextTotals);
+            return plannerBuildCalendarOptions(nextYear, nextMonth, nextOccurrences, nextTotals);
+        },
+        afterAction: () => {
+            const selected = plannerGetMonthParts();
+            const currentOccurrences = plannerGetMonthOccurrences(plannerEvents, selected.year, selected.month);
+            const currentTotals = plannerGetTotals(currentOccurrences);
+            plannerRenderKpis(currentOccurrences, currentTotals);
+            return plannerBuildCalendarOptions(selected.year, selected.month, currentOccurrences, currentTotals);
+        },
+        onError: error => showToast(`Could not update the calendar: ${error.message}`, 'error')
+    };
+}
+
+function plannerRenderCalendar(occurrences, totals) {
+    const container = document.getElementById('planner-calendar');
+    if (!container) return;
+    if (!window.MonthlyCalendar) throw new Error('The shared monthly calendar module is unavailable.');
+    const { year, month } = plannerGetMonthParts();
+    window.MonthlyCalendar.render(container, plannerBuildCalendarOptions(year, month, occurrences, totals));
+}
+
+async function plannerDeleteEvent(id) {
+    const plannedEvent = plannerEvents.find(event => String(event.id) === String(id));
+    if (!plannedEvent) return;
+    const isRecurring = plannedEvent.frequency === 'monthly' || plannedEvent.frequency === 'weekly';
+    const confirmation = isRecurring
+        ? 'Delete this recurring planned event? This will delete all occurrences.'
+        : 'Delete this planned event?';
+    if (!await showConfirm(confirmation)) return;
+
+    try {
+        await remove(STORE_PLANNED_EVENTS, Number(id));
+        showToast('Planned event deleted.', 'success');
+        await renderPlanner();
+    } catch (error) {
+        console.error('Failed to delete planned event:', error);
+        showToast('Could not delete the planned event.', 'error');
+    }
+}
+
+function plannerRenderKpis(occurrences, totals = plannerGetTotals(occurrences)) {
+    const { income, expenses, remaining } = totals;
     const today = formatDateLocal(new Date());
     const nextOccurrence = occurrences
         .filter(occurrence => occurrence.date >= today)
@@ -629,21 +664,16 @@ async function renderPlanner() {
             plannerSelectedMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         }
         monthInput.value = plannerSelectedMonth;
-        const monthDisplay = document.getElementById('current-month-display');
-        if (monthDisplay) {
-            const { year, month } = plannerGetMonthParts();
-            monthDisplay.textContent = new Date(year, month - 1)
-                .toLocaleString('default', { month: 'short', year: 'numeric' });
-        }
         const { year, month } = plannerGetMonthParts();
+        plannerSyncMonthControls(year, month);
         plannerEvents = await getAll(STORE_PLANNED_EVENTS);
         plannerItems = await getAll(STORE_TRACKED_ITEMS);
         plannerRecords = await getAll(STORE_RECORDS);
-        const occurrences = plannerEvents.flatMap(event => plannerGetOccurrences(event, year, month))
-            .sort((left, right) => left.date.localeCompare(right.date));
+        const occurrences = plannerGetMonthOccurrences(plannerEvents, year, month);
+        const totals = plannerGetTotals(occurrences);
 
-        plannerRenderKpis(occurrences);
-        plannerRenderTimeline(occurrences);
+        plannerRenderKpis(occurrences, totals);
+        plannerRenderCalendar(occurrences, totals);
         plannerRenderItems();
     } catch (error) {
         console.error('Failed to load planner data:', error);
@@ -761,7 +791,6 @@ function plannerInit() {
     const eventForm = document.getElementById('planner-event-form');
     const eventModal = document.getElementById('planner-event-modal');
     const itemForm = document.getElementById('planner-item-form');
-    const timeline = document.getElementById('planner-timeline');
     const itemsContainer = document.getElementById('planner-items');
     const eventFrequency = eventForm.elements.frequency;
     const itemType = itemForm.elements.type;
@@ -894,26 +923,6 @@ function plannerInit() {
         } catch (error) {
             console.error('Failed to save tracked item:', error);
             showToast('Could not save the tracked item.', 'error');
-        }
-    });
-
-    timeline.addEventListener('click', async event => {
-        if (!(event.target instanceof Element)) return;
-        const editButton = event.target.closest('[data-edit-event]');
-        const deleteButton = event.target.closest('[data-delete-event]');
-        if (editButton) {
-            plannerEditEvent(editButton.getAttribute('data-edit-event'));
-            return;
-        }
-        if (deleteButton && await showConfirm('Delete this planned event?')) {
-            try {
-                await remove(STORE_PLANNED_EVENTS, Number(deleteButton.getAttribute('data-delete-event')));
-                showToast('Planned event deleted.', 'success');
-                await renderPlanner();
-            } catch (error) {
-                console.error('Failed to delete planned event:', error);
-                showToast('Could not delete the planned event.', 'error');
-            }
         }
     });
 

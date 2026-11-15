@@ -305,6 +305,7 @@ let budgetLimits = [];
 
 // Recurring income templates state
 let recurringIncomeTemplates = [];
+let budgetCalendarSelectedMonth = null;
 
 // DOM Elements
 const navLinks = document.querySelectorAll('.nav-links [data-tab]');
@@ -9283,536 +9284,264 @@ function renderMonthCountdown() {
     }
 }
 
+function getBudgetCalendarMonthParts() {
+    if (!budgetCalendarSelectedMonth) {
+        const today = new Date();
+        budgetCalendarSelectedMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    }
+    const [year, month] = budgetCalendarSelectedMonth.split('-').map(Number);
+    return { year, month };
+}
+
+function budgetCalendarDateKey(value, record) {
+    if (typeof value !== 'string') {
+        console.warn('Budget calendar skipped an item with a missing or invalid date:', record);
+        return null;
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) {
+        console.warn('Budget calendar skipped an item with a missing or invalid date:', record);
+        return null;
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+        console.warn('Budget calendar skipped an item with a missing or invalid date:', record);
+        return null;
+    }
+    return value;
+}
+
+function budgetCalendarDateIsInMonth(dateKey, year, month) {
+    if (!dateKey) return false;
+    const [dateYear, dateMonth] = dateKey.split('-').map(Number);
+    return dateYear === year && dateMonth === month;
+}
+
+function buildBudgetCalendarItems(year, month) {
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+    const lastDay = new Date(year, month, 0).getDate();
+    const receivedOccurrences = new Map();
+    const items = [];
+
+    records.forEach(record => {
+        if (record.type !== 'income' || record.isProjected || !record.fromRecurringTemplate) return;
+        const dateKey = budgetCalendarDateKey(record.expectedDate || record.date, record);
+        if (!budgetCalendarDateIsInMonth(dateKey, year, month)) return;
+        const templateId = parseInt(record.fromRecurringTemplate, 10);
+        if (Number.isNaN(templateId)) return;
+        receivedOccurrences.set(`${templateId}:${dateKey}`, record);
+    });
+
+    recurringIncomeTemplates.forEach(template => {
+        const dayOfMonth = Number(template.dayOfMonth);
+        if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
+            console.warn('Budget calendar skipped a recurring income with an invalid day:', template);
+            return;
+        }
+        if (Array.isArray(template.ignoredOccurrences) && template.ignoredOccurrences.includes(monthKey)) return;
+
+        const date = new Date(year, month - 1, Math.min(dayOfMonth, lastDay));
+        const dateKey = formatDateLocal(date);
+        const receivedRecord = receivedOccurrences.get(`${parseInt(template.id, 10)}:${dateKey}`);
+        items.push({
+            id: template.id,
+            date: dateKey,
+            name: template.source || template.category || 'Recurring income',
+            source: template.source || '',
+            category: template.category || '',
+            amount: parseFloat(template.amount) || 0,
+            receivedAmount: receivedRecord ? parseFloat(receivedRecord.amount) || 0 : null,
+            type: 'income',
+            frequency: 'monthly',
+            recurrence: 'Monthly',
+            status: receivedRecord ? 'received' : 'pending',
+            isRecurring: true,
+            isProjected: true,
+            canReceive: !receivedRecord,
+            receivedRecordId: receivedRecord ? receivedRecord.id : null
+        });
+    });
+
+    const todayKey = formatDateLocal(new Date());
+    records.forEach(record => {
+        if (record.skipped) return;
+        if (record.type === 'account_receivable') {
+            const dateKey = budgetCalendarDateKey(record.date, record);
+            if (!budgetCalendarDateIsInMonth(dateKey, year, month)) return;
+            items.push({
+                id: record.id,
+                date: dateKey,
+                name: record.item || record.person || record.category || 'Receivable',
+                source: record.person || record.item || '',
+                category: record.category || '',
+                amount: parseFloat(record.amount) || 0,
+                type: 'account_receivable',
+                frequency: 'once',
+                recurrence: 'One time',
+                status: record.collected ? 'received' : 'pending',
+                isRecurring: false,
+                canReceive: !record.collected,
+                receivedRecordId: null
+            });
+            return;
+        }
+        if (record.type !== 'income' || record.fromRecurringTemplate) return;
+
+        if (record.isProjected) {
+            const dateKey = budgetCalendarDateKey(record.date, record);
+            if (!budgetCalendarDateIsInMonth(dateKey, year, month)) return;
+            items.push({
+                id: record.id,
+                date: dateKey,
+                name: record.projectedSource || record.item || record.category || 'Expected income',
+                source: record.projectedSource || record.item || '',
+                category: record.category || '',
+                amount: parseFloat(record.amount) || 0,
+                type: 'income',
+                frequency: 'once',
+                recurrence: 'One time',
+                status: 'pending',
+                isRecurring: false,
+                isProjected: true,
+                canReceive: true,
+                receivedRecordId: null
+            });
+            return;
+        }
+
+        if (record.expectedDate) {
+            const dateKey = budgetCalendarDateKey(record.expectedDate, record);
+            if (!budgetCalendarDateIsInMonth(dateKey, year, month)) return;
+            items.push({
+                id: record.id,
+                date: dateKey,
+                name: record.projectedSource || record.item || record.category || 'Expected income',
+                source: record.projectedSource || record.item || '',
+                category: record.category || '',
+                amount: parseFloat(record.amount) || 0,
+                receivedAmount: parseFloat(record.amount) || 0,
+                type: 'income',
+                frequency: 'once',
+                recurrence: 'One time',
+                status: 'received',
+                isRecurring: false,
+                isProjected: false,
+                canReceive: false,
+                receivedRecordId: record.id
+            });
+            return;
+        }
+
+        const dateKey = budgetCalendarDateKey(record.date, record);
+        if (!dateKey || dateKey <= todayKey || !budgetCalendarDateIsInMonth(dateKey, year, month)) return;
+        items.push({
+            id: record.id,
+            date: dateKey,
+            name: record.projectedSource || record.item || record.category || 'Expected income',
+            source: record.projectedSource || record.item || '',
+            category: record.category || '',
+            amount: parseFloat(record.amount) || 0,
+            type: 'income',
+            frequency: 'once',
+            recurrence: 'One time',
+            status: 'pending',
+            isRecurring: false,
+            isProjected: false,
+            canReceive: false,
+            receivedRecordId: null
+        });
+    });
+
+    return items;
+}
+
+function buildBudgetCalendarOptions(year, month) {
+    const items = buildBudgetCalendarItems(year, month);
+    const expectedTotal = items
+        .filter(item => item.type !== 'account_receivable')
+        .reduce((total, item) => total + (parseFloat(item.amount) || 0), 0);
+    const receivedTotal = items
+        .filter(item => item.type !== 'account_receivable' && item.status === 'received')
+        .reduce((total, item) => total + (parseFloat(item.receivedAmount ?? item.amount) || 0), 0);
+    const remaining = expectedTotal - receivedTotal;
+    const actions = [
+        {
+            id: 'receive',
+            label: 'Received',
+            icon: 'fa-check',
+            tone: 'success',
+            closeCardBeforeSelect: true,
+            isVisible: item => item.status === 'pending' && item.canReceive,
+            onSelect: item => item.type === 'account_receivable'
+                ? collectAR(item.id)
+                : collectIncome(item.id, item.isRecurring, item.date)
+        },
+        {
+            id: 'edit',
+            label: 'Edit',
+            icon: 'fa-pen',
+            tone: 'primary',
+            closeCardBeforeSelect: true,
+            isVisible: item => item.status === 'pending' && item.type !== 'account_receivable',
+            onSelect: item => editUpcomingIncome(item.id, item.isRecurring)
+        },
+        {
+            id: 'delete',
+            label: 'Delete',
+            icon: 'fa-trash',
+            tone: 'danger',
+            closeCardBeforeSelect: true,
+            isVisible: item => item.status === 'pending',
+            onSelect: item => deleteUpcomingIncome(item.id, item.isRecurring)
+        },
+        {
+            id: 'undo',
+            label: 'Undo',
+            icon: 'fa-undo',
+            tone: 'warning',
+            closeCardBeforeSelect: true,
+            isVisible: item => item.status === 'received' && item.receivedRecordId != null,
+            onSelect: item => undoRecurringIncome(item.receivedRecordId)
+        }
+    ];
+
+    return {
+        year,
+        month,
+        items,
+        colorRules: { income: 'budget', account_receivable: 'budget', default: 'budget' },
+        actions,
+        formatCurrency,
+        summary: [
+            { label: 'Total expected', value: `$${formatCurrency(expectedTotal)}`, amount: true },
+            { label: 'Received', value: `$${formatCurrency(receivedTotal)}`, amount: true },
+            { label: 'Remaining', value: `${remaining < 0 ? '−' : ''}$${formatCurrency(Math.abs(remaining))}`, amount: true }
+        ],
+        legend: [
+            { tone: 'budget', label: 'Expected income / receivable' },
+            { tone: 'budget', icon: 'fa-check', label: 'Received' },
+            { tone: 'budget', icon: 'fa-triangle-exclamation', label: 'Overdue' }
+        ],
+        emptyMessage: 'No expected income or receivables this month.',
+        onMonthChange: ({ year: nextYear, month: nextMonth }) => {
+            budgetCalendarSelectedMonth = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+            return buildBudgetCalendarOptions(nextYear, nextMonth);
+        },
+        afterAction: () => buildBudgetCalendarOptions(year, month),
+        onError: error => showToast(`Could not update the calendar: ${error.message}`, 'error')
+    };
+}
+
 function renderUpcomingIncome() {
     const container = document.getElementById('upcoming-income-list');
     if (!container) return;
+    if (!window.MonthlyCalendar) throw new Error('The shared monthly calendar module is unavailable.');
 
-    const now = new Date();
-    const twentyFiveDaysFromNow = new Date(now);
-    twentyFiveDaysFromNow.setDate(now.getDate() + 25);
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-    const currentMonthStart = new Date(currentYear, currentMonth, 1);
-    const currentMonthEnd = new Date(currentYear, currentMonth + 1, 0);
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    // Build a map of templateId -> received record id for THIS month
-    // This lets us detect which recurring incomes have already been received
-    const receivedThisMonth = {};
-    records.forEach(r => {
-        if (r.fromRecurringTemplate && r.type === 'income' && !r.isProjected) {
-            const rDate = parseDateLocal(r.expectedDate || r.date);
-            if (rDate.getMonth() === currentMonth && rDate.getFullYear() === currentYear) {
-                // Store the record id so we can delete it on undo
-                const numericTemplateId = parseInt(r.fromRecurringTemplate);
-                if (!Number.isNaN(numericTemplateId)) {
-                    receivedThisMonth[numericTemplateId] = r.id;
-                }
-            }
-        }
-    });
-
-    // Get regular upcoming income and AR for the next 25 days
-    const upcomingIncome = records.filter(r => {
-        if (r.skipped) return false;
-        const recordDate = parseDateLocal(r.date);
-        // Include: future income dates, pending AR, and overdue projected expected income
-        if (r.type === 'income' && r.isProjected) {
-            if (recordDate > now && recordDate <= twentyFiveDaysFromNow) {
-                return true;
-            }
-            if (recordDate.toDateString() === now.toDateString()) {
-                return true;
-            }
-            if (recordDate < now && recordDate >= currentMonthStart) {
-                return true;
-            }
-            return false;
-        }
-        if (r.type === 'income' && !r.isProjected && recordDate > now && recordDate <= twentyFiveDaysFromNow) {
-            return true;
-        }
-        if (r.type === 'account_receivable' && !r.collected && recordDate <= twentyFiveDaysFromNow) {
-            return true;
-        }
-        return false;
-    }).sort((a, b) => new Date(a.date) - new Date(b.date));
-
-    // Include this month's recurring occurrence even if its day has passed so its received state remains visible.
-    const recurringOccurrences = [];
-    recurringIncomeTemplates.forEach(template => {
-        const numericId = template.id;
-        const alreadyReceived = receivedThisMonth.hasOwnProperty(numericId);
-        
-        const currentMonthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
-        const nextMonthStart = new Date(currentYear, currentMonth + 1, 1);
-        const nextMonth = nextMonthStart.getMonth();
-        const nextYear = nextMonthStart.getFullYear();
-        const nextMonthKey = `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`;
-
-        // Current month occurrence
-        if (!template.ignoredOccurrences || !template.ignoredOccurrences.includes(currentMonthKey)) {
-            const currentMonthDate = new Date(
-                currentYear,
-                currentMonth,
-                Math.min(template.dayOfMonth, currentMonthEnd.getDate())
-            );
-            if (currentMonthDate <= twentyFiveDaysFromNow) {
-                recurringOccurrences.push({
-                    id: template.id,
-                    date: formatDateLocal(currentMonthDate),
-                    amount: template.amount,
-                    category: template.category,
-                    projectedSource: template.source,
-                    notes: template.notes,
-                    isRecurring: true,
-                    isProjected: true,
-                    templateId: template.id,
-                    dayOfMonth: template.dayOfMonth,
-                    receivedRecordId: alreadyReceived ? receivedThisMonth[numericId] : null
-                });
-            }
-        }
-
-        // Next month occurrence (if within 25 days)
-        if (!template.ignoredOccurrences || !template.ignoredOccurrences.includes(nextMonthKey)) {
-            const nextMonthDate = new Date(nextYear, nextMonth, template.dayOfMonth);
-            if (nextMonthDate > now && nextMonthDate <= twentyFiveDaysFromNow) {
-                recurringOccurrences.push({
-                    id: template.id,
-                    date: formatDateLocal(nextMonthDate),
-                    amount: template.amount,
-                    category: template.category,
-                    projectedSource: template.source,
-                    notes: template.notes,
-                    isRecurring: true,
-                    isProjected: true,
-                    templateId: template.id,
-                    dayOfMonth: template.dayOfMonth,
-                    receivedRecordId: null
-                });
-            }
-        }
-
-    });
-
-    // Only show income and receivables expected within the next 25 days.
-    const earlyReceivedIncome = records
-        .filter(record => record.type === 'income' && !record.isProjected && !record.fromRecurringTemplate && record.expectedDate)
-        .map(record => ({
-            ...record,
-            actualReceivedDate: record.date,
-            date: record.expectedDate,
-            receivedRecordId: record.id,
-            isEarlyReceipt: parseDateLocal(record.date) < parseDateLocal(record.expectedDate)
-        }))
-        .filter(record => {
-            const actualDate = parseDateLocal(record.actualReceivedDate);
-            const expectedDate = parseDateLocal(record.expectedDate);
-            return actualDate <= now && expectedDate > now && expectedDate <= twentyFiveDaysFromNow;
-        });
-    const allUpcomingIncome = [...upcomingIncome, ...recurringOccurrences, ...earlyReceivedIncome].filter(item => {
-        const date = parseDateLocal(item.date);
-        // Include items from today to 25 days ahead (crosses month boundary)
-        return date >= todayStart && date <= twentyFiveDaysFromNow;
-    });
-    const pendingUpcoming = allUpcomingIncome.filter(r => !r.receivedRecordId);
-    const overdueItems = pendingUpcoming.filter(r => parseDateLocal(r.date) < todayStart);
-    const upcomingItems = pendingUpcoming.filter(r => parseDateLocal(r.date) >= todayStart);
-    const overdueTotal = overdueItems.reduce((total, r) => total + (parseFloat(r.amount) || 0), 0);
-    const upcomingTotal = upcomingItems.reduce((total, r) => total + (parseFloat(r.amount) || 0), 0);
-    const collectedExpectedIncome = records.reduce((total, record) => {
-        if (record.type !== 'income' || record.isProjected || record.fromRecurringTemplate || !record.projectedSource) {
-            return total;
-        }
-        if (record.expectedDate) {
-            const expectedDate = parseDateLocal(record.expectedDate);
-            if (expectedDate >= currentMonthStart && expectedDate <= twentyFiveDaysFromNow) return total;
-        }
-        const date = parseDateLocal(record.date);
-        if (date < currentMonthStart || date > todayStart) return total;
-        return total + (parseFloat(record.amount) || 0);
-    }, 0);
-    const totalIncome = allUpcomingIncome
-        .filter(record => record.type !== 'account_receivable')
-        .reduce((total, record) => total + (parseFloat(record.amount) || 0), collectedExpectedIncome);
-    const summary = document.createElement('div');
-    summary.className = 'upcoming-income-summary';
-    summary.innerHTML = `
-        <div class="upcoming-income-summary-intro">
-            <span class="upcoming-income-summary-icon"><i class="fas fa-chart-line"></i></span>
-            <div>
-                <span class="upcoming-income-summary-eyebrow">Income outlook</span>
-                <span class="upcoming-income-summary-caption">Next 25 days (crosses month)</span>
-            </div>
-        </div>
-        <div class="upcoming-income-summary-stats">
-            <div class="upcoming-income-summary-stat total-stat">
-                <span>Total expected income</span>
-                <strong>$${formatCurrency(totalIncome)}</strong>
-            </div>
-            <div class="upcoming-income-summary-stat overdue-stat">
-                <span>Overdue</span>
-                <strong>$${formatCurrency(overdueTotal)}</strong>
-            </div>
-            <div class="upcoming-income-summary-stat upcoming-stat">
-                <span>Expected upcoming</span>
-                <strong>$${formatCurrency(upcomingTotal)}</strong>
-            </div>
-            <div class="upcoming-income-summary-stat count-stat">
-                <span>Upcoming items</span>
-                <strong>${upcomingItems.length}</strong>
-            </div>
-        </div>
-    `;
-    container.replaceChildren(summary);
-
-    if (allUpcomingIncome.length === 0) {
-        const emptyState = document.createElement('div');
-        emptyState.className = 'upcoming-income-empty';
-        emptyState.innerHTML = `
-            <i class="fas fa-calendar"></i>
-            <p>No upcoming income or receivables</p>
-        `;
-        container.appendChild(emptyState);
-        return;
-    }
-
-    // Split into pending and collected this month
-    const collectedUpcoming = allUpcomingIncome.filter(r => !!r.receivedRecordId);
-
-    // Further split pending into AR and regular income
-    const pendingAR = pendingUpcoming.filter(r => r.type === 'account_receivable');
-    const pendingIncome = pendingUpcoming.filter(r => r.type !== 'account_receivable');
-
-    // Sort pending items by most near to be upcoming first
-    pendingIncome.sort((a, b) => parseDateLocal(a.date) - parseDateLocal(b.date));
-    pendingAR.sort((a, b) => parseDateLocal(a.date) - parseDateLocal(b.date));
-
-    // Sort collected items too
-    collectedUpcoming.sort((a, b) => parseDateLocal(a.date) - parseDateLocal(b.date));
-
-    const upcomingGroups = [
-        { key: 'overdue', label: 'Overdue' },
-        { key: 'current-month', label: 'Upcoming This Month' },
-        { key: 'next-month', label: `Upcoming ${new Date(currentYear, currentMonth + 1, 1).toLocaleDateString('default', { month: 'long' })}` }
-    ];
-    const getUpcomingGroup = (item) => {
-        const date = parseDateLocal(item.date);
-        if (date < todayStart) return 'overdue';
-        if (date.getFullYear() === currentYear && date.getMonth() === currentMonth) {
-            return 'current-month';
-        }
-        const nextMonth = new Date(currentYear, currentMonth + 1, 1);
-        if (date.getFullYear() === nextMonth.getFullYear() && date.getMonth() === nextMonth.getMonth()) {
-            return 'next-month';
-        }
-        return null;
-    };
-    const renderGroupedUpcomingItems = (list, items, initialLimit, createCard) => {
-        const groupedItems = upcomingGroups
-            .map(group => ({
-                ...group,
-                items: items.filter(item => getUpcomingGroup(item) === group.key)
-            }))
-            .filter(group => group.items.length > 0);
-        const itemCount = groupedItems.reduce((count, group) => count + group.items.length, 0);
-        const renderItems = (limit) => {
-            list.replaceChildren();
-            let remaining = limit;
-            groupedItems.forEach(group => {
-                const visibleItems = group.items.slice(0, remaining);
-                if (!visibleItems.length) return;
-                const divider = document.createElement('div');
-                divider.className = `upcoming-income-period-divider period-${group.key}`;
-                divider.innerHTML = `<span>${group.label}</span>`;
-                list.appendChild(divider);
-                visibleItems.forEach(item => list.appendChild(createCard(item)));
-                remaining -= visibleItems.length;
-            });
-        };
-
-        if (itemCount <= initialLimit) {
-            renderItems(itemCount);
-            return null;
-        }
-
-        const showMoreButton = document.createElement('button');
-        showMoreButton.className = 'btn btn-outline show-more-btn';
-        let expanded = false;
-        const updateButton = () => {
-            showMoreButton.textContent = expanded
-                ? 'Show Less'
-                : `Show More (${itemCount - initialLimit} more)`;
-            renderItems(expanded ? itemCount : initialLimit);
-        };
-        showMoreButton.addEventListener('click', () => {
-            expanded = !expanded;
-            updateButton();
-        });
-        updateButton();
-        return showMoreButton;
-    };
-
-    // Helper function to format date as "May 1 2026"
-    const formatExpectedDate = (dateStr) => {
-        const date = parseDateLocal(dateStr);
-        const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        return `${monthNames[date.getMonth()]} ${date.getDate()} ${date.getFullYear()}`;
-    };
-
-    // Helper function to render a single card item
-    const createUpcomingCard = (r) => {
-        const dateObj = parseDateLocal(r.date);
-        const isToday = dateObj.getTime() === todayStart.getTime();
-        const tomorrowStart = new Date(todayStart);
-        tomorrowStart.setDate(tomorrowStart.getDate() + 1);
-        const isTomorrow = dateObj.getTime() === tomorrowStart.getTime();
-        const isReceivedThisMonth = !!r.receivedRecordId;
-
-        // Calculate days remaining instead of showing the date
-        let dateLabel;
-        if (isReceivedThisMonth) {
-            dateLabel = '✓ Received';
-        } else if (isToday) {
-            dateLabel = 'Today';
-        } else if (isTomorrow) {
-            dateLabel = '1 day left';
-        } else {
-            const daysLeft = Math.ceil((dateObj.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24));
-            if (dateObj < todayStart) {
-                dateLabel = 'Overdue';
-            } else {
-                dateLabel = `${daysLeft} days left`;
-            }
-        }
-
-        const isAR = r.type === 'account_receivable';
-        const isProjected = r.isProjected;
-        const isRecurring = r.isRecurring;
-        const amount = parseFloat(r.amount) || 0;
-        const description = r.projectedSource || r.item || r.category;
-        const expectedDate = formatExpectedDate(r.date);
-
-        // Find chosen category color
-        const cat = categories.find(c => c.name === r.category);
-        const catColor = cat ? cat.color : '#355872'; // Fallback to primary color
-
-        // Generate appropriate icon and label
-        let iconClass = 'fa-arrow-trend-up';
-        let statusLabel = '';
-        if (isAR) {
-            iconClass = 'fa-hand-holding-dollar';
-            statusLabel = ' (Receivable)';
-        } else if (r.isEarlyReceipt) {
-            iconClass = 'fa-circle-check';
-            statusLabel = ' (Received early)';
-        } else if (isRecurring) {
-            iconClass = isReceivedThisMonth ? 'fa-check-circle' : 'fa-calendar-check';
-            statusLabel = ' (Recurring)';
-        } else if (isProjected) {
-            iconClass = 'fa-calendar-check';
-            statusLabel = ' (Expected)';
-        }
-
-        const isOverdue = !isReceivedThisMonth && !isAR && dateObj < todayStart;
-
-        // Build action buttons based on received state
-        let leftActionButtons = '';
-        let rightActionButton = '';
-        if (isReceivedThisMonth) {
-            rightActionButton = `
-                <button class="undo-btn" onclick="event.stopPropagation(); undoRecurringIncome(${r.receivedRecordId})" title="Undo - delete the recorded income">
-                    <i class="fas fa-undo"></i> Undo
-                </button>
-            `;
-        } else {
-            leftActionButtons = `
-                ${!isAR ? `<button class="btn-icon edit-btn" onclick="event.stopPropagation(); editUpcomingIncome(${r.id}, ${isRecurring})" title="${isRecurring ? 'Edit Recurring' : 'Edit'}"><i class="fas fa-pen"></i></button>` : ''}
-                <button class="btn-icon delete-btn" onclick="event.stopPropagation(); deleteUpcomingIncome(${r.id}, ${isRecurring})" title="${isRecurring ? 'Delete Recurring' : 'Delete'}"><i class="fas fa-trash"></i></button>
-                ${isOverdue ? `<button class="btn-icon skip-btn" onclick="event.stopPropagation(); skipUpcomingIncome(${typeof r.id === 'string' ? `'${r.id}'` : r.id}, ${isRecurring}, '${r.date}')" title="Skip this occurrence"><i class="fas fa-forward"></i></button>` : ''}
-            `;
-            rightActionButton = isAR
-                ? `<button class="collect-btn" onclick="event.stopPropagation(); collectAR(${r.id})" title="Mark as Collected">Collect</button>`
-                : (isRecurring || isProjected)
-                    ? `<button class="collect-btn" onclick="event.stopPropagation(); collectIncome(${typeof r.id === 'string' ? `'${r.id}'` : r.id}, ${isRecurring}, '${r.date}')" title="Mark as Received">Received</button>`
-                    : '';
-        }
-
-        const item = document.createElement('div');
-        item.className = `upcoming-income-item ${isAR ? 'upcoming-ar-item' : ''} ${isProjected ? 'upcoming-projected' : ''} ${isRecurring ? 'upcoming-recurring' : ''} ${isReceivedThisMonth ? 'received-this-month' : ''}${isOverdue ? ' overdue' : ''}`;
-        
-        // Dynamic background styling based on category color
-        if (!isReceivedThisMonth) {
-            item.style.backgroundColor = getLighterColor(catColor, 0.08);
-            item.style.border = `1px solid ${catColor}`;
-        }
-
-        // Setup badge for next occurrence if collected & recurring
-        let awaitingBadgeHtml = '';
-        if (isReceivedThisMonth && isRecurring && r.dayOfMonth) {
-            const getNextMonthDateLabel = (day) => {
-                const today = new Date();
-                let nextMonth = today.getMonth() + 1;
-                let nextYear = today.getFullYear() + (nextMonth > 11 ? 1 : 0);
-                nextMonth = nextMonth % 12;
-                const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-                const suffix = (d) => {
-                    if (d > 3 && d < 21) return 'th';
-                    switch (d % 10) {
-                        case 1:  return "st";
-                        case 2:  return "nd";
-                        case 3:  return "rd";
-                        default: return "th";
-                    }
-                };
-                return `${monthNames[nextMonth]} ${day}${suffix(day)}`;
-            };
-            awaitingBadgeHtml = `<span class="awaiting-badge"><i class="fas fa-arrows-spin"></i> Awaiting ${getNextMonthDateLabel(r.dayOfMonth)}</span>`;
-        }
-
-        item.innerHTML = `
-            <div class="income-info" onclick="showUpcomingIncomeDetails(${typeof r.id === 'string' ? `'${r.id}'` : r.id}, ${isRecurring})">
-                <div class="income-icon">
-                    <i class="fas ${iconClass}"></i>
-                </div>
-                <div class="income-details">
-                    <div class="income-header-row">
-                        <span class="income-name">${description}</span>
-                        ${!isReceivedThisMonth ? `<span class="income-expected-date">${expectedDate}</span>` : ''}
-                        ${isReceivedThisMonth ? awaitingBadgeHtml : ''}
-                    </div>
-                    <span class="income-date${isReceivedThisMonth ? ' received-status' : ''}">${isReceivedThisMonth
-                        ? `<span class="received-badge">✓ Received${statusLabel}</span>`
-                        : `${dateLabel}${statusLabel}`}</span>
-                    ${isReceivedThisMonth ? '' : awaitingBadgeHtml}
-                </div>
-            </div>
-            <div class="income-actions">
-                <span class="income-amount">+$${formatCurrency(amount)}</span>
-                <div class="income-action-buttons">
-                    <div class="income-action-group income-action-group-left">${leftActionButtons}</div>
-                    <div class="income-action-group income-action-group-right">${rightActionButton}</div>
-                </div>
-            </div>
-        `;
-
-        // Accent the icon background and color using the category color if pending
-        const iconEl = item.querySelector('.income-icon');
-        if (iconEl && !isReceivedThisMonth) {
-            iconEl.style.backgroundColor = getLighterColor(catColor, 0.16);
-            iconEl.style.color = catColor;
-        }
-
-        return item;
-    };
-
-    // Render AR section
-    if (pendingAR.length > 0) {
-        const arSection = document.createElement('div');
-        arSection.className = 'ar-upcoming-section';
-        arSection.innerHTML = `
-            <div class="ar-section-header">
-                <h4><i class="fas fa-hand-holding-dollar"></i> Accounts Receivable</h4>
-                <span class="ar-count-badge">${pendingAR.length}</span>
-            </div>
-            <div class="ar-upcoming-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
-        `;
-        const arList = arSection.querySelector('.ar-upcoming-list');
-        
-        const maxARItems = 4;
-        const showMoreButton = renderGroupedUpcomingItems(
-            arList,
-            pendingAR,
-            maxARItems,
-            createUpcomingCard
-        );
-        if (showMoreButton) arSection.appendChild(showMoreButton);
-
-        container.appendChild(arSection);
-    }
-
-    // Render Expected Income section
-    if (pendingIncome.length > 0) {
-        const incomeSection = document.createElement('div');
-        incomeSection.className = 'expected-income-section';
-        incomeSection.innerHTML = `
-            <div class="expected-income-header">
-                <h4><i class="fas fa-calendar-check"></i> Expected Income</h4>
-                <span class="expected-income-count-badge">${pendingIncome.length}</span>
-            </div>
-            <div class="expected-income-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
-        `;
-        const incomeList = incomeSection.querySelector('.expected-income-list');
-        
-        const maxIncomeItems = 4;
-        const showMoreButton = renderGroupedUpcomingItems(
-            incomeList,
-            pendingIncome,
-            maxIncomeItems,
-            createUpcomingCard
-        );
-        if (showMoreButton) incomeSection.appendChild(showMoreButton);
-
-        container.appendChild(incomeSection);
-    }
-
-    // Render collected items under a separate beautiful sub-section
-    if (collectedUpcoming.length > 0) {
-        const collectedSection = document.createElement('div');
-        collectedSection.className = 'collected-upcoming-section';
-        collectedSection.innerHTML = `
-            <div class="collected-section-header">
-                <h4><i class="fas fa-circle-check"></i> Received for This Month</h4>
-                <span class="collected-count-badge">${collectedUpcoming.length}</span>
-            </div>
-            <div class="collected-upcoming-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
-        `;
-        const collectedList = collectedSection.querySelector('.collected-upcoming-list');
-        
-        // Show max 2 collected items with "Show More" functionality
-        const maxCollectedItems = 2;
-        const collectedItemsToShow = collectedUpcoming.slice(0, maxCollectedItems);
-        collectedItemsToShow.forEach(r => {
-            collectedList.appendChild(createUpcomingCard(r));
-        });
-
-        // Add "Show More" button if there are more collected items
-        if (collectedUpcoming.length > maxCollectedItems) {
-            const showMoreBtn = document.createElement('button');
-            showMoreBtn.className = 'btn btn-outline show-more-btn';
-            showMoreBtn.textContent = `Show More (${collectedUpcoming.length - maxCollectedItems} more)`;
-            showMoreBtn.onclick = () => {
-                // Show all collected items
-                const remainingItems = collectedUpcoming.slice(maxCollectedItems);
-                remainingItems.forEach(r => {
-                    collectedList.appendChild(createUpcomingCard(r));
-                });
-                showMoreBtn.textContent = 'Show Less';
-                showMoreBtn.onclick = () => {
-                    // Hide back to max items
-                    while (collectedList.children.length > maxCollectedItems) {
-                        collectedList.removeChild(collectedList.lastChild);
-                    }
-                    showMoreBtn.textContent = `Show More (${collectedUpcoming.length - maxCollectedItems} more)`;
-                    showMoreBtn.onclick = arguments.callee;
-                };
-            };
-            collectedSection.appendChild(showMoreBtn);
-        }
-
-        container.appendChild(collectedSection);
-    }
-
-    // Show empty state if no items at all
-    if (pendingAR.length === 0 && pendingIncome.length === 0 && collectedUpcoming.length === 0) {
-        container.innerHTML = `
-            <div class="upcoming-income-empty">
-                <i class="fas fa-calendar"></i>
-                <p>No upcoming income or receivables</p>
-            </div>
-        `;
-    }
+    const { year, month } = getBudgetCalendarMonthParts();
+    window.MonthlyCalendar.render(container, buildBudgetCalendarOptions(year, month));
 }
 
 // ========================================
