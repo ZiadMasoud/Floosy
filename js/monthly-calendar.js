@@ -98,6 +98,92 @@
             .sort((left, right) => (rank[right] || 0) - (rank[left] || 0))[0] || '';
     }
 
+    function hasPendingItems(items, date, statusesEnabled) {
+        return statusesEnabled && items.some(item => getItemStatus(item, date, statusesEnabled) === 'pending');
+    }
+
+    function getTodayBorderColor(now) {
+        const minutesElapsed = now.getHours() * 60 + now.getMinutes();
+        const hue = 140 * (1 - minutesElapsed / 1440);
+        return `hsl(${hue} 100% 26%)`;
+    }
+
+    function updateTodayBorder(state, button, now) {
+        const dateKey = button.dataset.calendarDay;
+        const date = dateFromKey(dateKey);
+        const isToday = dateKey === localDateKey(now);
+        const dayItems = state.lookup.get(dateKey) || [];
+        if (state.options.todayBorderProgress && isToday &&
+            hasPendingItems(dayItems, date, state.options.statuses !== false)) {
+            button.style.setProperty('--today-outline-color', getTodayBorderColor(now));
+        } else {
+            button.style.removeProperty('--today-outline-color');
+        }
+    }
+
+    function updateDayStatus(state, button, now) {
+        const dateKey = button.dataset.calendarDay;
+        const date = dateFromKey(dateKey);
+        const dayItems = state.lookup.get(dateKey) || [];
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const isToday = dateKey === localDateKey(today);
+        const isPast = date < today;
+
+        button.classList.toggle('monthly-calendar__day--today', isToday);
+        button.classList.toggle('monthly-calendar__day--past', isPast);
+        updateTodayBorder(state, button, now);
+        ['pending', 'received', 'overdue'].forEach(status => {
+            button.classList.remove(`monthly-calendar__day--${status}`);
+        });
+
+        const status = getUrgentStatus(dayItems, date, state.options.statuses !== false);
+        if (status) button.classList.add(`monthly-calendar__day--${status}`);
+
+        const markers = button.querySelector('.monthly-calendar__markers');
+        const statusIcon = markers?.querySelector('.monthly-calendar__status-icon');
+        const iconClass = makeStatusIcon(status);
+        if (statusIcon && !iconClass) {
+            statusIcon.remove();
+        } else if (markers && iconClass && !statusIcon) {
+            const icon = makeElement('i', `fas ${iconClass} monthly-calendar__status-icon`);
+            icon.setAttribute('aria-hidden', 'true');
+            markers.appendChild(icon);
+        } else if (statusIcon && iconClass) {
+            statusIcon.className = `fas ${iconClass} monthly-calendar__status-icon`;
+        }
+
+        const counts = {};
+        dayItems.forEach(item => {
+            const itemStatus = getItemStatus(item, date, state.options.statuses !== false);
+            if (itemStatus) counts[itemStatus] = (counts[itemStatus] || 0) + 1;
+        });
+        const stateLabel = ['overdue', 'pending', 'received']
+            .filter(itemStatus => counts[itemStatus])
+            .map(itemStatus => `${counts[itemStatus]} ${itemStatus}`)
+            .join(', ');
+        const label = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+        const dueTodayLabel = isToday && hasPendingItems(dayItems, date, state.options.statuses !== false)
+            ? ', items due today'
+            : '';
+        button.setAttribute('aria-label',
+            `${label}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? 'item' : 'items'}${stateLabel ? `, ${stateLabel}` : ''}` : ''}${dueTodayLabel}`);
+    }
+
+    function updateCalendarClock(state, now = new Date()) {
+        if (state.disposed) return;
+        const todayKey = localDateKey(now);
+        if (todayKey !== state.todayDateKey) {
+            state.dayGrid.querySelectorAll('[data-calendar-day]').forEach(button => {
+                updateDayStatus(state, button, now);
+            });
+            state.todayDateKey = todayKey;
+            return;
+        }
+
+        const todayButton = state.dayGrid.querySelector(`[data-calendar-day="${todayKey}"]`);
+        if (todayButton) updateTodayBorder(state, todayButton, now);
+    }
+
     function getItemTypeIcon(type) {
         if (type === 'income') return 'fa-arrow-down';
         if (type === 'expense') return 'fa-arrow-up';
@@ -388,6 +474,7 @@
         const state = {
             container,
             root,
+            dayGrid: null,
             options,
             lookup,
             listeners: [],
@@ -396,10 +483,16 @@
             cardItems: [],
             anchor: null,
             openDate: null,
+            todayDateKey: localDateKey(new Date()),
+            clockTimer: null,
             disposed: false,
             api: null,
             destroy() {
                 this.disposed = true;
+                if (this.clockTimer !== null) {
+                    window.clearInterval(this.clockTimer);
+                    this.clockTimer = null;
+                }
                 this.listeners.forEach(removeListener => removeListener());
                 this.listeners = [];
                 this.cardListeners.forEach(removeListener => removeListener());
@@ -444,6 +537,7 @@
         root.appendChild(weekdayRow);
 
         const dayGrid = makeElement('div', 'monthly-calendar__grid');
+        state.dayGrid = dayGrid;
         dayGrid.setAttribute('role', 'grid');
         dayGrid.setAttribute('aria-label', monthTitle.textContent);
         const today = new Date();
@@ -509,8 +603,12 @@
                 .filter(status => statusCounts[status])
                 .map(status => `${statusCounts[status]} ${status}`)
                 .join(', ');
+            const dueTodayLabel = isToday && hasPendingItems(dayItems, cellData.date, options.statuses !== false)
+                ? ', items due today'
+                : '';
             dayButton.setAttribute('aria-label',
-                `${label}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? 'item' : 'items'}${stateLabel ? `, ${stateLabel}` : ''}` : ''}`);
+                `${label}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? 'item' : 'items'}${stateLabel ? `, ${stateLabel}` : ''}` : ''}${dueTodayLabel}`);
+            updateTodayBorder(state, dayButton, new Date());
             dayGrid.appendChild(dayButton);
         });
         root.appendChild(dayGrid);
@@ -539,6 +637,13 @@
         legendRow.append(legend, todayButton);
         root.appendChild(legendRow);
         container.replaceChildren(root);
+
+        if (options.todayBorderProgress) {
+            state.clockTimer = window.setInterval(() => updateCalendarClock(state), 60000);
+            addListener(state, document, 'visibilitychange', () => {
+                if (document.visibilityState === 'visible') updateCalendarClock(state);
+            });
+        }
 
         function navigateTo(year, month, focusDate) {
             const changed = options.onMonthChange?.({ year, month, focusDate });

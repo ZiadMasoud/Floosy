@@ -10,6 +10,7 @@ let privacyCountdownTimer = null;
 let privacyCountdownDeadline = 0;
 let isContentBlurred = false;
 let isManualPrivacyMode = false;
+let isAutoBlurEnabled = true;
 let areDashboardKpisBlurred = false;
 let areDashboardKpisRevealed = false;
 const PRIVACY_COUNTDOWN_CIRCUMFERENCE = 2 * Math.PI * 43;
@@ -355,6 +356,7 @@ const recordDetailsContent = document.getElementById('record-details-content');
 const closeDetailsModalBtn = document.getElementById('close-details-modal');
 const editDetailsBtn = document.getElementById('edit-details-btn');
 const privacyToggle = document.getElementById('privacy-toggle');
+const autoBlurToggle = document.getElementById('auto-blur-toggle');
 let currentDetailRecordId = null;
 let isPrivacyMode = false;
 
@@ -475,6 +477,7 @@ function showConfirm(message) {
 // INACTIVITY BLUR FUNCTIONS
 // ============================================
 function blurContent() {
+    if (!isAutoBlurEnabled) return;
     isContentBlurred = true;
     isPrivacyMode = true;
     areDashboardKpisRevealed = false;
@@ -496,14 +499,19 @@ function unblurContent() {
 }
 
 function resetInactivityTimer() {
-    if (isContentBlurred) return;
-
-    // Clear existing timer if any
     if (inactivityTimer) {
         clearTimeout(inactivityTimer);
+        inactivityTimer = null;
     }
     if (privacyCountdownTimer) {
         clearInterval(privacyCountdownTimer);
+        privacyCountdownTimer = null;
+    }
+
+    privacyCountdownDeadline = 0;
+    if (isContentBlurred || !isAutoBlurEnabled) {
+        updatePrivacyCountdown();
+        return;
     }
 
     // Set new timer for inactivity
@@ -511,6 +519,7 @@ function resetInactivityTimer() {
     updatePrivacyCountdown();
     privacyCountdownTimer = setInterval(updatePrivacyCountdown, 250);
     inactivityTimer = setTimeout(() => {
+        inactivityTimer = null;
         blurContent();
         updatePrivacyCountdown();
     }, INACTIVITY_TIMEOUT);
@@ -519,7 +528,26 @@ function resetInactivityTimer() {
 function updatePrivacyCountdown() {
     const progressElements = document.querySelectorAll('.privacy-countdown-progress');
     const privacyToggleButtons = document.querySelectorAll('#privacy-toggle, #hero-privacy-toggle');
-    if (!progressElements.length || !privacyToggleButtons.length || !privacyCountdownDeadline) return;
+    if (!progressElements.length || !privacyToggleButtons.length) return;
+
+    if (!isAutoBlurEnabled) {
+        progressElements.forEach(progress => {
+            progress.style.strokeDashoffset = String(PRIVACY_COUNTDOWN_CIRCUMFERENCE);
+        });
+        const label = isPrivacyMode
+            ? 'Content is blurred. Toggle Privacy Mode to reveal it.'
+            : 'Toggle Privacy Mode. Automatic blur is off.';
+        privacyToggleButtons.forEach(button => {
+            button.title = label;
+            button.setAttribute('aria-label', label);
+        });
+        if (privacyCountdownTimer) {
+            clearInterval(privacyCountdownTimer);
+            privacyCountdownTimer = null;
+        }
+        return;
+    }
+    if (!privacyCountdownDeadline) return;
 
     const remaining = Math.max(0, privacyCountdownDeadline - Date.now());
     const fractionRemaining = remaining / INACTIVITY_TIMEOUT;
@@ -547,13 +575,16 @@ function updatePrivacyCountdown() {
 // Initialize App
 document.addEventListener('DOMContentLoaded', async function initApp() {
     try {
+        isAutoBlurEnabled = localStorage.getItem('floosy_auto_blur_enabled') !== 'false';
+        if (autoBlurToggle) autoBlurToggle.checked = isAutoBlurEnabled;
+
         await initDB();
 
         // Initialize Privacy Mode
         const savedManualPrivacyMode = localStorage.getItem('floosy_manual_privacy_mode');
         if (savedManualPrivacyMode === null) {
             isManualPrivacyMode = false;
-            isContentBlurred = localStorage.getItem('floosy_privacy_mode') === 'true';
+            isContentBlurred = isAutoBlurEnabled && localStorage.getItem('floosy_privacy_mode') === 'true';
             localStorage.setItem('floosy_manual_privacy_mode', 'false');
         } else {
             isManualPrivacyMode = savedManualPrivacyMode === 'true';
@@ -671,6 +702,14 @@ function initEventListeners() {
     const heroPrivacyToggle = document.getElementById('hero-privacy-toggle');
     if (heroPrivacyToggle) {
         heroPrivacyToggle.addEventListener('click', togglePrivacyMode);
+    }
+    if (autoBlurToggle) {
+        autoBlurToggle.addEventListener('change', () => {
+            isAutoBlurEnabled = autoBlurToggle.checked;
+            localStorage.setItem('floosy_auto_blur_enabled', String(isAutoBlurEnabled));
+            if (!isAutoBlurEnabled && isContentBlurred) unblurContent();
+            resetInactivityTimer();
+        });
     }
 
     setupDashboardKpiPrivacy();
@@ -9512,6 +9551,7 @@ function buildBudgetCalendarOptions(year, month) {
         year,
         month,
         items,
+        todayBorderProgress: true,
         colorRules: { income: 'budget', account_receivable: 'budget', default: 'budget' },
         actions,
         formatCurrency,

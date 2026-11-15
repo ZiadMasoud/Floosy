@@ -1,13 +1,13 @@
-const CACHE = 'floosy-v35';
+const CACHE = 'floosy-v38';
 
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  './css/style.css?v=29',
+  './css/style.css?v=31',
   './js/db.js?v=3',
-  './js/monthly-calendar.js?v=2',
-  './js/app.js?v=29',
+  './js/monthly-calendar.js?v=3',
+  './js/app.js?v=31',
   './js/planner.js?v=12',
   './js/monthly-summary.js?v=2',
   './images/favicon.png',
