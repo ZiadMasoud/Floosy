@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "test:debt-migration": "node debt-migration.test.js"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.4"
+  }
+}

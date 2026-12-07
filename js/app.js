@@ -1,5 +1,7 @@
 // App State
 let currentTab = 'dashboard';
+const DASHBOARD_FILTER_YEAR_KEY = 'floosy_dashboard_filter_year';
+const DASHBOARD_FILTER_MONTH_KEY = 'floosy_dashboard_filter_month';
 
 // ============================================
 // INACTIVITY TIMEOUT (Auto Blur)
@@ -325,7 +327,8 @@ const recordFormatTypeSelect = document.getElementById('record-format-type');
 const combinedTransactionsSection = document.getElementById('combined-transactions-section');
 const combinedTransactionsList = document.getElementById('combined-transactions-list');
 const addTransactionBtn = document.getElementById('add-transaction-btn');
-const categoryList = document.getElementById('category-list');
+const incomeCategoryList = document.getElementById('income-category-list');
+const spendingCategoryList = document.getElementById('spending-category-list');
 const personList = document.getElementById('person-list');
 const newCategoryBtn = document.getElementById('add-category-btn');
 const newPersonBtn = document.getElementById('add-person-btn');
@@ -579,6 +582,7 @@ document.addEventListener('DOMContentLoaded', async function initApp() {
         if (autoBlurToggle) autoBlurToggle.checked = isAutoBlurEnabled;
 
         await initDB();
+        await seedDefaultCategories();
 
         // Initialize Privacy Mode
         const savedManualPrivacyMode = localStorage.getItem('floosy_manual_privacy_mode');
@@ -672,20 +676,16 @@ function initEventListeners() {
     const moreMenu = document.getElementById('nav-more-menu');
     if (moreToggle && moreMenu) {
         moreToggle.addEventListener('click', () => {
-            const isOpen = !moreMenu.hidden;
-            moreMenu.hidden = isOpen;
-            moreToggle.setAttribute('aria-expanded', String(!isOpen));
+            setMoreMenuOpen(moreMenu.hidden);
         });
         document.addEventListener('click', (event) => {
             if (!event.target.closest('.nav-more')) {
-                moreMenu.hidden = true;
-                moreToggle.setAttribute('aria-expanded', 'false');
+                setMoreMenuOpen(false);
             }
         });
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape' && !moreMenu.hidden) {
-                moreMenu.hidden = true;
-                moreToggle.setAttribute('aria-expanded', 'false');
+                setMoreMenuOpen(false);
                 moreToggle.focus();
             }
         });
@@ -781,11 +781,13 @@ function initEventListeners() {
     }
     if (dashboardFilterYear) {
         dashboardFilterYear.addEventListener('change', async () => {
+            localStorage.setItem(DASHBOARD_FILTER_YEAR_KEY, dashboardFilterYear.value);
             await renderDashboard();
         });
     }
     if (dashboardFilterMonth) {
         dashboardFilterMonth.addEventListener('change', async () => {
+            localStorage.setItem(DASHBOARD_FILTER_MONTH_KEY, dashboardFilterMonth.value);
             await renderDashboard();
         });
     }
@@ -801,13 +803,33 @@ function initEventListeners() {
     }
     if (dashboardClearFiltersBtn) {
         dashboardClearFiltersBtn.addEventListener('click', async () => {
+            const now = new Date();
             if (dashboardFilterType) dashboardFilterType.value = 'all';
-            if (dashboardFilterYear) dashboardFilterYear.value = '';
-            if (dashboardFilterMonth) dashboardFilterMonth.value = '';
+            if (dashboardFilterYear) dashboardFilterYear.value = String(now.getFullYear());
+            if (dashboardFilterMonth) {
+                dashboardFilterMonth.value = String(now.getMonth() + 1).padStart(2, '0');
+            }
             if (dashboardFilterPerson) dashboardFilterPerson.value = '';
             if (dashboardFilterCategory) dashboardFilterCategory.value = '';
+            localStorage.removeItem(DASHBOARD_FILTER_YEAR_KEY);
+            localStorage.removeItem(DASHBOARD_FILTER_MONTH_KEY);
             await renderDashboard();
         });
+    }
+
+    const dashboardSortBtn = document.getElementById('dashboard-sort-btn');
+    const dashboardSortPanel = document.getElementById('dashboard-sort-panel');
+    const dashboardSortOrder = document.getElementById('dashboard-sort-order');
+    if (dashboardSortBtn && dashboardSortPanel) {
+        dashboardSortBtn.addEventListener('click', () => {
+            const isOpen = dashboardSortPanel.hidden;
+            dashboardSortPanel.hidden = !isOpen;
+            dashboardSortBtn.setAttribute('aria-expanded', String(isOpen));
+            dashboardSortBtn.classList.toggle('active', isOpen);
+        });
+    }
+    if (dashboardSortOrder) {
+        dashboardSortOrder.addEventListener('change', () => renderDashboard());
     }
 
     // Dashboard filter button toggle
@@ -1284,7 +1306,9 @@ function initEventListeners() {
                 });
 
                 const spendingByCategory = {};
-                const spendingRecords = monthlyRecords.filter(r => r.type === 'spending');
+                const spendingRecords = monthlyRecords.filter(r =>
+                    r.type === 'spending' || r.type === 'debt_repayment'
+                );
                 spendingRecords.forEach(r => {
                     spendingByCategory[r.category] = (spendingByCategory[r.category] || 0) + parseFloat(r.amount);
                 });
@@ -2315,9 +2339,19 @@ function testMonthlyBalanceReset() {
     console.log('Monthly balance reset test completed');
 }
 
+function setMoreMenuOpen(isOpen) {
+    const moreToggle = document.getElementById('nav-more-toggle');
+    const moreMenu = document.getElementById('nav-more-menu');
+    if (!moreToggle || !moreMenu) return;
+    moreMenu.hidden = !isOpen;
+    moreToggle.setAttribute('aria-expanded', String(isOpen));
+    document.body.classList.toggle('more-menu-open', isOpen);
+}
+
 async function refreshData() {
     records = await getAll(STORE_RECORDS);
     categories = await getAll(STORE_CATEGORIES);
+    await ensureDebtRepaymentCategory();
     categories.sort((a, b) => a.name.localeCompare(b.name));
     people = await getAll(STORE_PEOPLE);
     // new: load savings
@@ -2348,24 +2382,51 @@ async function refreshData() {
     updateCategoryDropdowns();
     updatePersonDropdown();
     updateSavingsAccountDropdown();
-    
-    await renderAll();
     populateYearFilter();
     populateAnalyticsFilterDropdowns();
+
+    await renderAll();
+}
+
+async function ensureDebtRepaymentCategory() {
+    const categoryName = 'Debt Repayment';
+    const existingCategory = categories.find(category =>
+        category.name.trim().toLowerCase() === categoryName.toLowerCase()
+    );
+
+    if (existingCategory) {
+        const requiredCategory = { ...existingCategory, name: categoryName, type: 'spending' };
+        if (existingCategory.name !== categoryName || existingCategory.type !== 'spending') {
+            await updateRecord(STORE_CATEGORIES, requiredCategory);
+            Object.assign(existingCategory, requiredCategory);
+        }
+    } else {
+        const id = await add(STORE_CATEGORIES, {
+            name: categoryName,
+            type: 'spending',
+            color: '#355872',
+            icon: 'fa-credit-card'
+        });
+        categories.push({ id, name: categoryName, type: 'spending', color: '#355872', icon: 'fa-credit-card' });
+    }
+
+    for (const record of records) {
+        if (record.type === 'debt_repayment' && record.category !== categoryName) {
+            record.category = categoryName;
+            await updateRecord(STORE_RECORDS, record);
+        }
+    }
 }
 
 async function switchTab(tabId) {
+    setMoreMenuOpen(false);
     if (currentTab === tabId) return;
     currentTab = tabId;
     navLinks.forEach(link => {
         link.classList.toggle('active', link.getAttribute('data-tab') === tabId);
     });
     const moreNavItem = document.querySelector('.nav-more');
-    const moreMenu = document.getElementById('nav-more-menu');
-    const moreToggle = document.getElementById('nav-more-toggle');
-    if (moreNavItem) moreNavItem.classList.toggle('has-active', tabId === 'analytics' || tabId === 'settings');
-    if (moreMenu) moreMenu.hidden = true;
-    if (moreToggle) moreToggle.setAttribute('aria-expanded', 'false');
+    if (moreNavItem) moreNavItem.classList.toggle('has-active', tabId === 'analytics' || tabId === 'settings' || tabId === 'debts');
     tabContents.forEach(content => {
         content.classList.toggle('active', content.id === tabId);
     });
@@ -2400,8 +2461,8 @@ async function switchTab(tabId) {
     const headerFiltersBtn = document.getElementById('header-filters-btn');
     const userInfo = document.querySelector('.user-info');
 
-    // Show floating user-info on analytics, budget, savings, and settings only
-    const showUserInfoTabs = ['planner', 'analytics', 'budget', 'savings', 'settings'];
+    // Show floating user-info on selected secondary tabs.
+    const showUserInfoTabs = ['planner', 'analytics', 'budget', 'savings', 'settings', 'debts'];
     if (userInfo) {
         userInfo.style.display = showUserInfoTabs.includes(tabId) ? 'flex' : 'none';
         userInfo.classList.toggle('analytics-active', tabId === 'analytics');
@@ -2461,6 +2522,7 @@ async function renderAll() {
     else if (currentTab === 'settings') renderSettings();
     else if (currentTab === 'savings') renderSavings();
     else if (currentTab === 'budget') renderBudget();
+    else if (currentTab === 'debts') await renderDebts();
 }
 
 // Dashboard Functions
@@ -3174,8 +3236,8 @@ async function renderDashboard() {
     
     renderMonthCountdown();
 
-    // Render upcoming widget
-    renderUpcomingWidget();
+    // Render planned cash-flow widget
+    await renderUpcomingWidget();
 }
 
 // Helper function: Convert savings transactions to displayable record format
@@ -3319,7 +3381,7 @@ function renderDashboardRecords(recordsToRender) {
             if (filterCategory === 'all-income') {
                 categoryMatch = r.type === 'income'; // Include savings income
             } else if (filterCategory === 'all-spending') {
-                categoryMatch = (r.type === 'spending' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
+                categoryMatch = (r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
             } else {
                 categoryMatch = catToMatch === filterCategory;
             }
@@ -3328,13 +3390,28 @@ function renderDashboardRecords(recordsToRender) {
         return typeMatch && periodMatch && personMatch && categoryMatch;
     });
 
-    // Sort by date (newest first), then by timestamp for precise ordering within same day
-    filteredRecords.sort((a, b) => {
+    const sortOrder = document.getElementById('dashboard-sort-order')?.value || 'date-desc';
+    const compareNewestFirst = (a, b) => {
         const dateCompare = parseDateLocal(b.date) - parseDateLocal(a.date);
-        if (dateCompare !== 0) return dateCompare;
-        // Use timestamp for secondary sort (newest first)
-        return (b.timestamp || 0) - (a.timestamp || 0);
+        return dateCompare || (b.timestamp || 0) - (a.timestamp || 0);
+    };
+
+    filteredRecords.sort((a, b) => {
+        const amountA = Math.abs(parseFloat(a.amount) || 0);
+        const amountB = Math.abs(parseFloat(b.amount) || 0);
+        const categoryCompare = (a.category || '').localeCompare(b.category || '', undefined, {
+            sensitivity: 'base',
+            numeric: true
+        });
+
+        if (sortOrder === 'date-asc') return -compareNewestFirst(a, b);
+        if (sortOrder === 'amount-desc') return amountB - amountA || compareNewestFirst(a, b);
+        if (sortOrder === 'amount-asc') return amountA - amountB || compareNewestFirst(a, b);
+        if (sortOrder === 'category-asc') return categoryCompare || compareNewestFirst(a, b);
+        if (sortOrder === 'category-desc') return -categoryCompare || compareNewestFirst(a, b);
+        return compareNewestFirst(a, b);
     });
+    const showWeekSeparators = sortOrder === 'date-desc' || sortOrder === 'date-asc';
 
     // Clear container
     container.innerHTML = '';
@@ -3430,7 +3507,7 @@ function renderDashboardRecords(recordsToRender) {
         const recordWeek = getWeekOfMonth(recordDateObj);
 
         // Detect if we transitioned to a different month (e.g. from current month to past AR items)
-        if (typeof currentMonthYear === 'undefined' || monthYearKey !== currentMonthYear) {
+        if (showWeekSeparators && (typeof currentMonthYear === 'undefined' || monthYearKey !== currentMonthYear)) {
             currentMonthYear = monthYearKey;
             currentWeek = -1; // Reset week tracking for the new month
         }
@@ -3451,7 +3528,7 @@ function renderDashboardRecords(recordsToRender) {
                 container.appendChild(shortfallGroup);
                 shortfallGroups.set(shortfallDebt.id, shortfallGroup);
             }
-        } else if (recordWeek !== currentWeek) {
+        } else if (showWeekSeparators && recordWeek !== currentWeek) {
             currentWeek = recordWeek;
             const weekKey = getWeekKey(recordDateObj);
             const stats = weekStats[weekKey] || { count: 0, spending: 0, income: 0 };
@@ -3957,7 +4034,9 @@ function renderCharts(monthlyRecords) {
         const totalIncome = monthlyRecords.filter(r => r.type === 'income' && !r.isProjected && !r.isSavingsTransfer).reduce((s, r) => s + parseFloat(r.amount), 0);
         const totalSpending = monthlyRecords.reduce((s, r) => {
             if (r.isProjected) return s;
-            if (r.type === 'spending' && !r.isSavingsTransfer) return s + parseFloat(r.amount);
+            if ((r.type === 'spending' || r.type === 'debt_repayment') && !r.isSavingsTransfer) {
+                return s + (parseFloat(r.amount) || 0);
+            }
             return s;
         }, 0);
         
@@ -4010,7 +4089,7 @@ function renderCategoryBreakdown(records, type) {
         // Create separate keys for normal vs savings records of the same category
         const categoryKey = isSavingsAccount ? `${categoryName}|savings` : `${categoryName}|normal`;
 
-        if (r.type === 'spending') {
+        if (r.type === 'spending' || r.type === 'debt_repayment') {
             if (!spendingStats[categoryKey]) {
                 spendingStats[categoryKey] = { 
                     name: categoryName, 
@@ -4229,43 +4308,46 @@ function populateYearFilter() {
     const yearSelect = document.getElementById('filter-year');
     const analyticsYearSelect = document.getElementById('analytics-filter-year');
     const dashboardYearSelect = document.getElementById('dashboard-filter-year');
+    const dashboardMonthSelect = document.getElementById('dashboard-filter-month');
+    const now = new Date();
+    const currentYear = String(now.getFullYear());
+    const currentMonth = String(now.getMonth() + 1).padStart(2, '0');
+    const savedDashboardYear = localStorage.getItem(DASHBOARD_FILTER_YEAR_KEY);
+    const savedDashboardMonth = localStorage.getItem(DASHBOARD_FILTER_MONTH_KEY);
+    const dashboardYearValue = savedDashboardYear !== null
+        ? savedDashboardYear
+        : (dashboardYearSelect?.value || currentYear);
+    const dashboardMonthValue = savedDashboardMonth !== null
+        ? savedDashboardMonth
+        : (dashboardMonthSelect?.value || currentMonth);
+    const yearsSet = new Set((records || [])
+        .map(record => String(record.date || '').substring(0, 4))
+        .filter(year => /^\d{4}$/.test(year)));
+    yearsSet.add(currentYear);
+    if (/^\d{4}$/.test(dashboardYearValue)) yearsSet.add(dashboardYearValue);
+    const years = [...yearsSet].sort((a, b) => Number(b) - Number(a));
 
-    if (!records || records.length === 0) return;
-
-    // Get unique years from records
-    const years = [...new Set(records.map(r => r.date.substring(0, 4)))].sort().reverse();
-
-    // Populate records filter
-    if (yearSelect) {
-        yearSelect.innerHTML = '<option value="">All Years</option>';
+    const populateSelect = (select, selectedValue) => {
+        if (!select) return;
+        select.innerHTML = '<option value="">All Years</option>';
         years.forEach(year => {
             const option = document.createElement('option');
             option.value = year;
             option.textContent = year;
-            yearSelect.appendChild(option);
+            select.appendChild(option);
         });
-    }
+        select.value = years.includes(selectedValue) ? selectedValue : '';
+    };
 
-    // Populate analytics filter
-    if (analyticsYearSelect) {
-        analyticsYearSelect.innerHTML = '<option value="">All Years</option>';
-        years.forEach(year => {
-            const option = document.createElement('option');
-            option.value = year;
-            option.textContent = year;
-            analyticsYearSelect.appendChild(option);
-        });
-    }
+    populateSelect(yearSelect, yearSelect?.value || '');
+    populateSelect(analyticsYearSelect, analyticsYearSelect?.value || '');
+    populateSelect(dashboardYearSelect, dashboardYearValue);
 
-    // Populate dashboard filter
-    if (dashboardYearSelect) {
-        dashboardYearSelect.innerHTML = '<option value="">All Years</option>';
-        years.forEach(year => {
-            const option = document.createElement('option');
-            option.value = year;
-            option.textContent = year;
-            dashboardYearSelect.appendChild(option);
-        });
+    if (dashboardMonthSelect) {
+        dashboardMonthSelect.value = dashboardMonthValue === '' ||
+            /^(0[1-9]|1[0-2])$/.test(dashboardMonthValue)
+            ? dashboardMonthValue
+            : currentMonth;
     }
 }
 
@@ -4310,16 +4392,16 @@ function populateAnalyticsFilterDropdowns() {
         analyticsPersonSelect.value = currentValue;
     }
 
+    const categoryOptions = '<option value="">All Categories</option>' +
+        '<option value="all-income">All Income Categories</option>' +
+        '<option value="all-spending">All Spending Categories</option>' +
+        `<optgroup label="Income">${incomeCategories.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}</optgroup>` +
+        `<optgroup label="Spending">${spendingCategories.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}</optgroup>`;
+
     // Populate analytics category dropdown
     if (analyticsCategorySelect) {
         const currentValue = analyticsCategorySelect.value;
-        analyticsCategorySelect.innerHTML = '<option value="">All Categories</option>' +
-            '<option value="all-income">All Income Categories</option>' +
-            '<option value="all-spending">All Spending Categories</option>' +
-            '<option value="" disabled>──────────</option>' +
-            incomeCategories.map(c => `<option value="${c.name}">${c.name} (Income)</option>`).join('') +
-            (incomeCategories.length > 0 && spendingCategories.length > 0 ? '<option value="" disabled>──────────</option>' : '') +
-            spendingCategories.map(c => `<option value="${c.name}">${c.name} (Spending)</option>`).join('');
+        analyticsCategorySelect.innerHTML = categoryOptions;
         analyticsCategorySelect.value = currentValue;
     }
 
@@ -4334,13 +4416,7 @@ function populateAnalyticsFilterDropdowns() {
     // Populate records category dropdown
     if (recordsCategorySelect) {
         const currentValue = recordsCategorySelect.value;
-        recordsCategorySelect.innerHTML = '<option value="">All Categories</option>' +
-            '<option value="all-income">All Income Categories</option>' +
-            '<option value="all-spending">All Spending Categories</option>' +
-            '<option value="" disabled>──────────</option>' +
-            incomeCategories.map(c => `<option value="${c.name}">${c.name} (Income)</option>`).join('') +
-            (incomeCategories.length > 0 && spendingCategories.length > 0 ? '<option value="" disabled>──────────</option>' : '') +
-            spendingCategories.map(c => `<option value="${c.name}">${c.name} (Spending)</option>`).join('');
+        recordsCategorySelect.innerHTML = categoryOptions;
         recordsCategorySelect.value = currentValue;
     }
 
@@ -4355,13 +4431,7 @@ function populateAnalyticsFilterDropdowns() {
     // Populate dashboard category dropdown
     if (dashboardCategorySelect) {
         const currentValue = dashboardCategorySelect.value;
-        dashboardCategorySelect.innerHTML = '<option value="">All Categories</option>' +
-            '<option value="all-income">All Income Categories</option>' +
-            '<option value="all-spending">All Spending Categories</option>' +
-            '<option value="" disabled>──────────</option>' +
-            incomeCategories.map(c => `<option value="${c.name}">${c.name} (Income)</option>`).join('') +
-            (incomeCategories.length > 0 && spendingCategories.length > 0 ? '<option value="" disabled>──────────</option>' : '') +
-            spendingCategories.map(c => `<option value="${c.name}">${c.name} (Spending)</option>`).join('');
+        dashboardCategorySelect.innerHTML = categoryOptions;
         dashboardCategorySelect.value = currentValue;
     }
 }
@@ -4435,7 +4505,7 @@ function renderRecords() {
             filterType === 'all' ||
             (filterType === 'savings' ? isSavings :
              filterType === 'income' ? r.type === 'income' :
-             filterType === 'spending' ? (r.type === 'spending' || r.type === 'provisional') && !isSavings :
+             filterType === 'spending' ? (r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'provisional') && !isSavings :
              (r.type === filterType && !isSavings));
         const recordDate = new Date(r.date);
         const isPendingAR = r.type === 'account_receivable' && !r.collected;
@@ -4467,7 +4537,7 @@ function renderRecords() {
             if (filterCategory === 'all-income') {
                 categoryMatch = r.type === 'income' && !isSavings;
             } else if (filterCategory === 'all-spending') {
-                categoryMatch = (r.type === 'spending' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
+                categoryMatch = (r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
             } else {
                 categoryMatch = catToMatch === filterCategory;
             }
@@ -4745,7 +4815,7 @@ async function renderAnalytics() {
             if (filterCategory === 'all-income') {
                 categoryMatch = r.type === 'income'; // Include savings income
             } else if (filterCategory === 'all-spending') {
-                categoryMatch = (r.type === 'spending' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
+                categoryMatch = (r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'account_receivable' || r.type === 'account_payable' || r.type === 'provisional') && !isSavings;
             } else {
                 categoryMatch = r.category === filterCategory;
             }
@@ -4773,7 +4843,7 @@ async function renderAnalytics() {
 
         if (r.type === 'income' && !incomeExcludedFromTotals(r)) {
             monthlyStats[monthKey].income += amount;
-        } else if (r.type === 'spending' && !r.isSavingsTransfer) {
+        } else if ((r.type === 'spending' || r.type === 'debt_repayment') && !r.isSavingsTransfer) {
             monthlyStats[monthKey].spending += parseFloat(r.amount);
             monthlyStats[monthKey].categories[r.category] = (monthlyStats[monthKey].categories[r.category] || 0) + parseFloat(r.amount);
         } else if (r.type === 'provisional') {
@@ -4932,11 +5002,11 @@ async function renderFilterKPIs(filteredRecords, filterCategory, filterPerson, f
 
         if (r.type === 'income' && !incomeExcludedFromTotals(r)) {
             contextIncome += amount;
-        } else if (r.type === 'spending') {
+        } else if (r.type === 'spending' || r.type === 'debt_repayment') {
             contextSpending += amount;
         }
 
-        const categoryType = r.type === 'provisional' ? 'spending' : r.type;
+        const categoryType = r.type === 'provisional' || r.type === 'debt_repayment' ? 'spending' : r.type;
         const categoryAmount = r.type === 'provisional' ? getProvisionalHeld(r) : amount;
 
         if (r.category && (categoryType === 'income' || categoryType === 'spending')) {
@@ -4972,9 +5042,8 @@ async function renderFilterKPIs(filteredRecords, filterCategory, filterPerson, f
     const balanceMonth = filterMonth ? parseInt(filterMonth, 10) : now.getMonth() + 1;
     const balance = await calculateCurrentMonthRemainingBalance(balanceYear, balanceMonth);
     const kpiHTML = `
-        <div class="kpi-card insight-summary-card">
+        <section class="insight-summary-card">
             <div class="insight-card-heading">
-                <div class="kpi-icon"><i class="fas fa-scale-balanced"></i></div>
                 <h3>${filterPerson || 'Filtered Summary'}</h3>
             </div>
             <div class="kpi-details">
@@ -4986,10 +5055,9 @@ async function renderFilterKPIs(filteredRecords, filterCategory, filterPerson, f
                     <span class="spending">Spending <strong>-$${formatCurrency(contextSpending)}</strong></span>
                 </div>
             </div>
-        </div>
-        <div class="kpi-card insight-list-card">
+        </section>
+        <section class="insight-list-card">
             <div class="insight-card-heading">
-                <div class="kpi-icon"><i class="fas fa-tags"></i></div>
                 <h3>Top Categories</h3>
             </div>
             <div class="kpi-details">
@@ -5004,7 +5072,7 @@ async function renderFilterKPIs(filteredRecords, filterCategory, filterPerson, f
                     </section>
                 </div>
             </div>
-        </div>
+        </section>
     `;
 
     kpiContainer.innerHTML = kpiHTML || '<p style="text-align:center; color: var(--text-muted);">No data available for selected filters</p>';
@@ -5018,7 +5086,7 @@ function initializeCategoryComparison(expandedRecords, filteredRecords) {
     // Get all unique spending categories from filtered records
     const spendingCategories = new Set();
     filteredRecords.forEach(r => {
-        if ((r.type === 'spending' || r.type === 'provisional' || r.type === 'account_receivable' || r.type === 'account_payable') && r.category) {
+        if ((r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'provisional' || r.type === 'account_receivable' || r.type === 'account_payable') && r.category) {
             spendingCategories.add(r.category);
         }
     });
@@ -5063,7 +5131,7 @@ function renderCategoryComparisonChart(selectedCategory, filteredRecords) {
     let maxAmount = 0;
 
     filteredRecords.forEach(r => {
-        if (r.category === selectedCategory && (r.type === 'spending' || r.type === 'provisional' || r.type === 'account_receivable' || r.type === 'account_payable')) {
+        if (r.category === selectedCategory && (r.type === 'spending' || r.type === 'debt_repayment' || r.type === 'provisional' || r.type === 'account_receivable' || r.type === 'account_payable')) {
             const date = new Date(r.date);
             const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
             
@@ -5225,7 +5293,7 @@ function renderMonthlyTrendChart(monthlyStats, view = { mode: 'monthly' }, filte
 
             if (r.type === 'income' && !incomeExcludedFromTotals(r)) {
                 incomeData[dayIdx] += amount;
-            } else if (r.type === 'spending') {
+            } else if (r.type === 'spending' || r.type === 'debt_repayment') {
                 spendingData[dayIdx] += amount;
             } else if (r.type === 'provisional') {
                 spendingData[dayIdx] += getProvisionalHeld(r);
@@ -6920,6 +6988,10 @@ async function handleCategoryEdit(e) {
     try {
         // Get the old category before updating
         const oldCategory = categories.find(c => c.id === id);
+        if (oldCategory?.name.toLowerCase() === 'debt repayment') {
+            showToast('Debt Repayment is a required category and cannot be changed.', 'warning');
+            return;
+        }
 
         // Update the category
         await updateRecord(STORE_CATEGORIES, { ...(oldCategory || {}), id, name, type, color, icon });
@@ -7104,82 +7176,87 @@ async function editPerson(id) {
 
 // Settings Functions
 function renderSettings() {
-    if (!categoryList) return;
-    categoryList.innerHTML = '';
+    if (!incomeCategoryList || !spendingCategoryList) return;
+    incomeCategoryList.innerHTML = '';
+    spendingCategoryList.innerHTML = '';
 
     const collapsedLimit = window.innerWidth > 768 ? 3 : 2;
     const { categoryUsage, personUsage } = getUsageMaps();
+    const sortCategories = categorySet => [...categorySet].sort((a, b) => {
+        const usageA = categoryUsage[a.name] || 0;
+        const usageB = categoryUsage[b.name] || 0;
+        if (usageB !== usageA) {
+            return usageB - usageA;
+        }
+        return compareStringsAlphabetically(a.name, b.name);
+    });
+    const incomeCategories = sortCategories(categories.filter(category => category.type === 'income'));
+    const spendingCategories = sortCategories(categories.filter(category => category.type === 'spending'));
+    const visibleCategories = categorySet => {
+        if (categoriesExpanded) return categorySet;
+        const visible = categorySet.slice(0, collapsedLimit);
+        const requiredDebtCategory = categorySet.find(category =>
+            category.name.toLowerCase() === 'debt repayment'
+        );
+        if (requiredDebtCategory && !visible.includes(requiredDebtCategory)) visible.push(requiredDebtCategory);
+        return visible;
+    };
 
-    if (categories.length === 0) {
-        categoryList.innerHTML = '<p style="grid-column: 1 / -1; text-align:center; padding: 2rem; color: var(--text-muted); width: 100%;">No categories defined</p>';
-    } else {
-        // Sort categories by usage frequency (descending), then alphabetically
-        const sortedCategories = [...categories].sort((a, b) => {
-            const usageA = categoryUsage[a.name] || 0;
-            const usageB = categoryUsage[b.name] || 0;
-            if (usageB !== usageA) {
-                return usageB - usageA;
-            }
-            return compareStringsAlphabetically(a.name, b.name);
-        });
+    const renderCategoryItems = (container, categorySet) => {
+        const visible = visibleCategories(categorySet);
+        if (visible.length === 0) {
+            container.innerHTML = '<p style="grid-column: 1 / -1; text-align:center; padding: 1rem; color: var(--text-muted); width: 100%;">No categories defined</p>';
+            return;
+        }
 
-        const visibleLimit = categoriesExpanded ? sortedCategories.length : collapsedLimit;
-        const visibleCategories = sortedCategories.slice(0, visibleLimit);
-        visibleCategories.forEach(cat => {
+        visible.forEach(cat => {
             const div = document.createElement('div');
             const catColor = cat.color || '#355872';
             const isIncome = cat.type === 'income';
-            
+            const isRequired = cat.name.toLowerCase() === 'debt repayment';
+
             div.className = 'category-item colored';
-            
-            if (isIncome) {
-                // Background color remains the selected category color (lighter tint)
-                div.style.backgroundColor = getLighterColor(catColor, 0.18);
-                // ONLY the border color is distinct green (success color)
-                div.style.borderColor = '#10b981';
-                div.style.borderWidth = '2px';
-                div.style.borderStyle = 'solid';
-                div.style.boxShadow = '0 4px 10px rgba(16, 185, 129, 0.06)';
-            } else {
-                div.style.backgroundColor = getLighterColor(catColor, 0.18);
-                div.style.borderColor = getLighterColor(catColor, 0.35);
-                div.style.borderWidth = '1px';
-                div.style.borderStyle = 'solid';
-                div.style.boxShadow = 'none';
-            }
+            div.style.backgroundColor = getLighterColor(catColor, 0.18);
+            div.style.borderColor = isIncome ? '#10b981' : getLighterColor(catColor, 0.35);
+            div.style.borderWidth = isIncome ? '2px' : '1px';
+            div.style.borderStyle = 'solid';
+            div.style.boxShadow = isIncome ? '0 4px 10px rgba(16, 185, 129, 0.06)' : 'none';
 
             const badgeBg = isIncome ? 'rgba(16, 185, 129, 0.12)' : getLighterColor(catColor, 0.25);
             const badgeColor = isIncome ? '#10b981' : catColor;
             const badgeBorder = isIncome ? '1px solid rgba(16, 185, 129, 0.3)' : `1px solid ${getLighterColor(catColor, 0.4)}`;
-            const titleColor = catColor; // Selected category color for title
-
             const btnBg = 'rgba(0, 0, 0, 0.05)';
-
             const categoryIcon = getCategoryIconValue(cat);
             div.innerHTML = `
                     <div style="display: flex; align-items: center; gap: 0.6rem; min-width: 0; flex: 1;">
                         <i class="fas ${categoryIcon} category-item-icon" style="color: ${catColor};" aria-hidden="true"></i>
                         <div style="min-width: 0; flex: 1;">
-                        <strong style="color: ${titleColor}; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 0.15rem; font-weight: 700;">${cat.name}</strong>
+                        <strong style="color: ${catColor}; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 0.15rem; font-weight: 700;">${cat.name}</strong>
                         <span class="category-badge" style="background: ${badgeBg}; color: ${badgeColor}; border: ${badgeBorder}; padding: 0.15rem 0.5rem; font-size: 0.72rem; border-radius: var(--radius-sm); text-transform: capitalize; font-weight: 600;">${cat.type}</span>
+                        ${isRequired ? '<span class="category-required-label">Required</span>' : ''}
                     </div>
                 </div>
                 <div style="display: flex; gap: 0.4rem; flex-shrink: 0;">
-                    <button class="btn-icon edit-btn" onclick="editCategory(${cat.id})" title="Edit Category" style="background: ${btnBg}; color: var(--text-main); border: none; border-radius: var(--radius-sm); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 0.2s;">
+                    ${isRequired ? '' : `<button class="btn-icon edit-btn" onclick="editCategory(${cat.id})" title="Edit Category" style="background: ${btnBg}; color: var(--text-main); border: none; border-radius: var(--radius-sm); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 0.2s;">
                         <i class="fas fa-edit" style="font-size: 0.85rem;"></i>
                     </button>
                     <button class="btn-icon delete-btn" onclick="deleteCategory(${cat.id})" title="Delete Category" style="background: ${btnBg}; color: var(--text-main); border: none; border-radius: var(--radius-sm); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 0.2s;">
                         <i class="fas fa-trash" style="font-size: 0.85rem;"></i>
-                    </button>
+                    </button>`}
                 </div>
             `;
-            categoryList.appendChild(div);
+            container.appendChild(div);
         });
-    }
+    };
+
+    renderCategoryItems(incomeCategoryList, incomeCategories);
+    renderCategoryItems(spendingCategoryList, spendingCategories);
 
     // Update Show More button for categories
     if (showMoreCategoriesBtn) {
-        if (categories.length > collapsedLimit) {
+        const hiddenCategories = visibleCategories(incomeCategories).length < incomeCategories.length ||
+            visibleCategories(spendingCategories).length < spendingCategories.length;
+        if (hiddenCategories) {
             showMoreCategoriesBtn.style.display = 'block';
             showMoreCategoriesBtn.textContent = categoriesExpanded ? 'Show Less' : 'Show More';
         } else {
@@ -7267,6 +7344,11 @@ async function handleAddCategory() {
 }
 
 async function deleteCategory(id) {
+    const category = categories.find(item => item.id === id);
+    if (category?.name.toLowerCase() === 'debt repayment') {
+        showToast('Debt Repayment is a required category and cannot be deleted.', 'warning');
+        return;
+    }
     if (await showConfirm('Delete this category? Records with this category will remain but the category option will be removed.')) {
         await remove(STORE_CATEGORIES, id);
         await refreshData();
@@ -7507,8 +7589,11 @@ async function handleImport(e) {
                         }
                     }
                     // import records AFTER savings accounts to remap savingsAccountId
+                    const recordIdMap = new Map();
+                    const importedRecords = [];
                     if (data.records) {
                         for (const r of data.records) {
+                            const oldRecordId = r.id;
                             const oldSavingsAccountId = r.savingsAccountId;
                             if (oldSavingsAccountId !== undefined && oldSavingsAccountId !== null && String(oldSavingsAccountId).trim() !== '') {
                                 const mapped = savingsAccountIdMap.get(oldSavingsAccountId) ?? savingsAccountIdMap.get(String(oldSavingsAccountId));
@@ -7521,7 +7606,39 @@ async function handleImport(e) {
                                 }
                             }
                             delete r.id;
-                            await add(STORE_RECORDS, r);
+                            const newRecordId = await add(STORE_RECORDS, r);
+                            if (oldRecordId !== undefined && oldRecordId !== null) {
+                                recordIdMap.set(String(oldRecordId), newRecordId);
+                            }
+                            importedRecords.push({ record: r, id: newRecordId });
+                        }
+
+                        for (const importedRecord of importedRecords) {
+                            const { record, id } = importedRecord;
+                            let referencesUpdated = false;
+                            ['debtId', 'carriedForwardFrom'].forEach(referenceField => {
+                                const oldReference = record[referenceField];
+                                if (oldReference === undefined || oldReference === null) return;
+                                const mappedReference = recordIdMap.get(String(oldReference));
+                                if (mappedReference !== undefined && mappedReference !== oldReference) {
+                                    record[referenceField] = mappedReference;
+                                    referencesUpdated = true;
+                                }
+                            });
+
+                            if (Array.isArray(record.originRecordIds)) {
+                                const mappedOriginIds = record.originRecordIds.map(originId =>
+                                    recordIdMap.get(String(originId)) ?? originId
+                                );
+                                if (mappedOriginIds.some((originId, index) => originId !== record.originRecordIds[index])) {
+                                    record.originRecordIds = mappedOriginIds;
+                                    referencesUpdated = true;
+                                }
+                            }
+
+                            if (referencesUpdated) {
+                                await updateRecord(STORE_RECORDS, { ...record, id });
+                            }
                         }
                     }
                     if (data.savingsTransactions) {
@@ -7530,6 +7647,8 @@ async function handleImport(e) {
                             const oldAccId = t.accountId;
                             const mapped = savingsAccountIdMap.get(oldAccId) ?? savingsAccountIdMap.get(String(oldAccId));
                             if (mapped) t.accountId = mapped;
+                            const mappedRecordId = recordIdMap.get(String(t.linkedRecordId));
+                            if (mappedRecordId !== undefined) t.linkedRecordId = mappedRecordId;
                             delete t.id;
                             await add(STORE_SAVINGS_TRANSACTIONS, t);
                         }
@@ -7576,7 +7695,7 @@ async function handleImport(e) {
 }
 
 async function handleReset() {
-    if (await showConfirm('Are you sure you want to reset the entire database? This will delete all user data.')) {
+    if (await showConfirm('Are you sure you want to reset the entire database? This will delete all user data and restore default categories.')) {
         await resetDB();
         await refreshData();
         combinedTransactions = [];
@@ -9170,130 +9289,58 @@ async function handleResetAllBudgets() {
 }
 
 // ========================================
-// UPCOMING WIDGET FUNCTIONS
+// PLANNED WIDGET FUNCTIONS
 // ========================================
 
-function renderUpcomingWidget() {
+async function renderUpcomingWidget() {
     const container = document.getElementById('upcoming-widget');
     if (!container) return;
-
-    const now = new Date();
-    const fiveDaysFromNow = new Date(now);
-    fiveDaysFromNow.setDate(now.getDate() + 5);
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-    const nextMonthStart = new Date(currentYear, currentMonth + 1, 1);
-    const nextMonth = nextMonthStart.getMonth();
-    const nextYear = nextMonthStart.getFullYear();
-    const nextMonthKey = `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`;
-
-    // Get a set of templateIds already received this month
-    const receivedOccurrences = new Set();
-    records.forEach(r => {
-        if (r.fromRecurringTemplate && r.type === 'income' && !r.isProjected) {
-            const rDate = parseDateLocal(r.expectedDate || r.date);
-            const occurrenceMonth = `${rDate.getFullYear()}-${String(rDate.getMonth() + 1).padStart(2, '0')}`;
-            receivedOccurrences.add(`${parseInt(r.fromRecurringTemplate)}:${occurrenceMonth}`);
-        }
-    });
-
-    // Get regular upcoming records (next 5 days) - only projected/expected income
-    const upcomingRecords = records.filter(r => {
-        const recordDate = new Date(r.date);
-        return r.isProjected && recordDate > now && recordDate <= fiveDaysFromNow;
-    });
-    const earlyReceivedRecords = records
-        .filter(record => record.type === 'income' && !record.isProjected && record.expectedDate)
-        .filter(record => {
-            const actualDate = parseDateLocal(record.date);
-            const expectedDate = parseDateLocal(record.expectedDate);
-            return actualDate <= now && expectedDate > now && expectedDate <= fiveDaysFromNow;
-        })
-        .map(record => ({
-            ...record,
-            date: record.expectedDate,
-            isEarlyReceipt: true
-        }));
-
-    // Generate recurring income occurrences (next 5 days)
-    const recurringOccurrences = [];
-    recurringIncomeTemplates.forEach(template => {
-        const currentMonthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
-        // Current month occurrence
-        if ((!template.ignoredOccurrences || !template.ignoredOccurrences.includes(currentMonthKey)) &&
-            !receivedOccurrences.has(`${template.id}:${currentMonthKey}`)) {
-            const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), template.dayOfMonth);
-            if (currentMonthDate > now && currentMonthDate <= fiveDaysFromNow) {
-                recurringOccurrences.push({
-                    date: formatDateLocal(currentMonthDate),
-                    amount: template.amount,
-                    category: template.category,
-                    item: template.source,
-                    type: 'income',
-                    isRecurring: true
-                });
-            }
-        }
-
-        // Check next month occurrence (if within 5 days)
-        if ((!template.ignoredOccurrences || !template.ignoredOccurrences.includes(nextMonthKey)) &&
-            !receivedOccurrences.has(`${template.id}:${nextMonthKey}`)) {
-            const nextMonthDate = new Date(nextYear, nextMonth, template.dayOfMonth);
-            if (nextMonthDate > now && nextMonthDate <= fiveDaysFromNow) {
-                recurringOccurrences.push({
-                    date: formatDateLocal(nextMonthDate),
-                    amount: template.amount,
-                    category: template.category,
-                    item: template.source,
-                    type: 'income',
-                    isRecurring: true
-                });
-            }
-        }
-    });
-
-    // Combine and sort
-    const upcoming = [...upcomingRecords, ...earlyReceivedRecords, ...recurringOccurrences]
-        .sort((a, b) => parseDateLocal(a.date) - parseDateLocal(b.date));
 
     const listContainer = container.querySelector('.upcoming-list');
     if (!listContainer) return;
 
+    let plannedEvents = [];
+    try {
+        plannedEvents = await getAll(STORE_PLANNED_EVENTS);
+    } catch (error) {
+        console.error('Failed to load planned events for widget:', error);
+    }
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const horizon = new Date(today.getFullYear(), today.getMonth() + 2, today.getDate());
+    const upcoming = (typeof plannerGetUpcomingOccurrences === 'function'
+        ? plannerGetUpcomingOccurrences(plannedEvents, today, horizon)
+        : [])
+        .slice(0, 5);
+
     if (upcoming.length === 0) {
-        listContainer.innerHTML = '<div class="upcoming-empty">No upcoming transactions in the next 5 days</div>';
+        listContainer.innerHTML = '<div class="upcoming-empty">No planned events</div>';
         return;
     }
 
+    const tomorrow = new Date(today);
+    tomorrow.setDate(today.getDate() + 1);
+
     listContainer.innerHTML = '';
-    upcoming.slice(0, 5).forEach(r => {
-        const dateObj = parseDateLocal(r.date);
-        const isToday = dateObj.toDateString() === now.toDateString();
-        const isTomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000).toDateString() === dateObj.toDateString();
-        
+    upcoming.forEach(({ date, event }) => {
+        const dateObj = parseDateLocal(date);
+        const isToday = dateObj.toDateString() === today.toDateString();
+        const isTomorrow = dateObj.toDateString() === tomorrow.toDateString();
         let dateLabel;
-        if (r.isEarlyReceipt) {
-            dateLabel = 'Received early';
-        } else if (isToday) {
+        if (isToday) {
             dateLabel = 'Today';
         } else if (isTomorrow) {
             dateLabel = '1 day left';
         } else {
-            const timeDiff = dateObj.getTime() - now.getTime();
-            const daysLeft = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
-            dateLabel = `${daysLeft} days left`;
+            const daysLeft = Math.round((dateObj - today) / (1000 * 60 * 60 * 24));
+            dateLabel = `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
         }
 
-        const isIncome = r.type === 'income';
-        const amountClass = isIncome ? 'income' : 'spending';
+        const isIncome = event.type === 'income';
         const amountPrefix = isIncome ? '+' : '-';
-        const amount = parseFloat(r.amount) || 0;
-
-        let description = r.item || r.category;
-        if (r.formatType === 'combined' && r.combinedTransactions) {
-            const itemCount = r.combinedTransactions.length;
-            description = `${r.item || 'Combined'} (${itemCount} items)`;
-        }
-
+        const amount = parseFloat(event.amount) || 0;
+        const description = event.category || event.title || (isIncome ? 'Income' : 'Expense');
         const item = document.createElement('div');
         item.className = 'upcoming-item';
         const signColorClass = isIncome ? 'positive' : 'negative';

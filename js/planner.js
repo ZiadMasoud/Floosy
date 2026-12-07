@@ -102,6 +102,27 @@ function plannerGetMonthOccurrences(events, year, month) {
         .sort((left, right) => left.date.localeCompare(right.date));
 }
 
+function plannerCategoryTypeForEvent(type) {
+    return type === 'income' ? 'income' : 'spending';
+}
+
+function plannerGetUpcomingOccurrences(events, fromDate, toDate) {
+    const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    const end = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+    const fromStr = formatDateLocal(start);
+    const toStr = formatDateLocal(end);
+    const months = [];
+    const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+    const lastMonth = new Date(end.getFullYear(), end.getMonth(), 1);
+    while (cursor <= lastMonth) {
+        months.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
+        cursor.setMonth(cursor.getMonth() + 1);
+    }
+    return months.flatMap(({ year, month }) => plannerGetMonthOccurrences(events, year, month))
+        .filter(({ date }) => date >= fromStr && date <= toStr)
+        .sort((left, right) => left.date.localeCompare(right.date));
+}
+
 function plannerGetTotals(occurrences) {
     const income = occurrences.reduce((sum, occurrence) =>
         occurrence.event.type === 'income' ? sum + Number(occurrence.event.amount || 0) : sum, 0);
@@ -675,6 +696,9 @@ async function renderPlanner() {
         plannerRenderKpis(occurrences, totals);
         plannerRenderCalendar(occurrences, totals);
         plannerRenderItems();
+        if (typeof renderUpcomingWidget === 'function') {
+            renderUpcomingWidget();
+        }
     } catch (error) {
         console.error('Failed to load planner data:', error);
         showToast('Could not load planner data. Please try again.', 'error');
@@ -690,6 +714,7 @@ function plannerResetEventForm() {
     form.elements.frequency.value = 'monthly';
     form.elements.startDate.value = formatDateLocal(new Date());
     form.elements.endDate.value = '';
+    plannerPopulateEventCategories('income');
     form.elements.frequency.dispatchEvent(new Event('change'));
     plannerCloseEventModal();
     document.getElementById('planner-event-form-title').textContent = 'New planned event';
@@ -697,6 +722,8 @@ function plannerResetEventForm() {
 
 function plannerOpenEventModal() {
     const modal = document.getElementById('planner-event-modal');
+    const form = document.getElementById('planner-event-form');
+    plannerPopulateEventCategories(form?.elements.type.value || 'income', form?.elements.category.value || '');
     plannerEventReturnFocus = document.activeElement;
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
@@ -728,6 +755,7 @@ function plannerEditEvent(id) {
     form.elements.frequency.value = event.frequency;
     form.elements.startDate.value = event.startDate;
     form.elements.endDate.value = event.endDate || '';
+    plannerPopulateEventCategories(event.type, event.category || '');
     form.elements.frequency.dispatchEvent(new Event('change'));
     document.getElementById('planner-event-form-title').textContent = 'Edit planned event';
     plannerOpenEventModal();
@@ -744,6 +772,23 @@ function plannerResetItemForm() {
     plannerUpdateItemFormFields();
     form.hidden = true;
     document.getElementById('planner-item-form-title').textContent = 'Track an item';
+}
+
+function plannerPopulateEventCategories(type = 'income', selectedCategory = '') {
+    const categorySelect = document.querySelector('#planner-event-form [name="category"]');
+    if (!categorySelect) return;
+    const categoryType = plannerCategoryTypeForEvent(type);
+    const availableCategories = (Array.isArray(categories) ? categories : [])
+        .filter(category => category.type === categoryType);
+    const options = availableCategories
+        .slice()
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map(category => `<option value="${plannerEscape(category.name)}">${plannerEscape(category.name)}</option>`)
+        .join('');
+    const placeholder = availableCategories.length ? 'Select category' : `No ${categoryType} categories`;
+    categorySelect.innerHTML = `<option value="">${plannerEscape(placeholder)}</option>${options}`;
+    categorySelect.value = selectedCategory;
+    categorySelect.disabled = availableCategories.length === 0;
 }
 
 function plannerPopulateItemCategories(type = 'spending', selectedCategory = '') {
@@ -793,6 +838,7 @@ function plannerInit() {
     const itemForm = document.getElementById('planner-item-form');
     const itemsContainer = document.getElementById('planner-items');
     const eventFrequency = eventForm.elements.frequency;
+    const eventType = eventForm.elements.type;
     const itemType = itemForm.elements.type;
     const itemCategory = itemForm.elements.category;
     const endDateLabel = eventForm.querySelector('.planner-end-date-field');
@@ -802,6 +848,8 @@ function plannerInit() {
         if (isOneTime) eventForm.elements.endDate.value = '';
     };
     eventFrequency.addEventListener('change', updateEndDateVisibility);
+    eventType.addEventListener('change', () => plannerPopulateEventCategories(eventType.value));
+    plannerPopulateEventCategories(eventType.value);
     updateEndDateVisibility();
 
     document.getElementById('planner-add-event-toggle').addEventListener('click', () => {
@@ -841,6 +889,7 @@ function plannerInit() {
         const frequency = String(formData.get('frequency'));
         const startDate = String(formData.get('startDate'));
         const endDate = String(formData.get('endDate') || '');
+        const category = String(formData.get('category') || '').trim();
         if (!Number.isFinite(amount) || amount <= 0 || !parseDateLocal(startDate).getTime()) {
             showToast('Enter a valid date and an amount greater than zero.', 'warning');
             return;
@@ -857,12 +906,19 @@ function plannerInit() {
             showToast('A one-time event cannot have an end date.', 'warning');
             return;
         }
+        if (!category) {
+            showToast('Choose a category that matches this event type.', 'warning');
+            return;
+        }
 
         try {
             const id = formData.get('id');
+            const existing = id ? plannerEvents.find(item => String(item.id) === String(id)) : null;
             const record = {
-                title: eventName || (type === 'income' ? 'Income' : 'Expense'),
+                ...(existing || {}),
+                title: eventName || category,
                 type,
+                category,
                 amount,
                 frequency,
                 startDate,
