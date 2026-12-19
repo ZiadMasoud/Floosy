@@ -80,7 +80,8 @@
     }
 
     function getItemStatus(item, date, statusesEnabled) {
-        if (!statusesEnabled) return '';
+        // if (!statusesEnabled) return '';
+        if (!statusesEnabled && !item.isDebtProjection) return '';
         const status = ['pending', 'received', 'overdue'].includes(item.status) ? item.status : 'pending';
         if (status === 'pending') {
             const today = new Date();
@@ -252,9 +253,13 @@
             item.category ? ['Category', item.category] : null,
             item.source && item.source !== item.category ? ['Source', item.source] : null,
             ['Recurrence', item.recurrence || item.frequency || 'One time'],
-            options.showStatus === false
+            // options.showStatus === false
+            options.showStatus === false && !item.isDebtProjection
                 ? null
-                : ['Status', getItemStatus(item, date, options.statuses !== false) || 'Planned']
+                // : ['Status', getItemStatus(item, date, options.statuses !== false) || 'Planned']
+                : ['Status', item.isDebtPaid
+                    ? 'Paid'
+                    : getItemStatus(item, date, options.statuses !== false) || 'Planned']
         ].filter(Boolean);
         fields.forEach(([label, value]) => {
             const row = makeElement('div', 'monthly-calendar__card-detail');

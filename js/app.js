@@ -286,21 +286,42 @@ const CATEGORY_ICON_OPTIONS = [
     { value: 'fa-house', label: 'Home' },
     { value: 'fa-car', label: 'Car' },
     { value: 'fa-heart', label: 'Health' },
+    { value: 'fa-kit-medical', label: 'Medical' },
+    { value: 'fa-stethoscope', label: 'Doctor' },
     { value: 'fa-bolt', label: 'Utilities' },
+    { value: 'fa-water', label: 'Water' },
+    { value: 'fa-wifi', label: 'Internet' },
+    { value: 'fa-gas-pump', label: 'Fuel' },
     { value: 'fa-book', label: 'Education' },
     { value: 'fa-gift', label: 'Gift' },
     { value: 'fa-plane', label: 'Travel' },
+    { value: 'fa-suitcase', label: 'Holiday' },
     { value: 'fa-paw', label: 'Pets' },
     { value: 'fa-cart-shopping', label: 'Shopping' },
+    { value: 'fa-basket-shopping', label: 'Groceries' },
     { value: 'fa-shirt', label: 'Clothing' },
     { value: 'fa-laptop', label: 'Technology' },
+    { value: 'fa-phone', label: 'Phone' },
     { value: 'fa-briefcase', label: 'Work' },
     { value: 'fa-coins', label: 'Money' },
+    { value: 'fa-money-bill-wave', label: 'Cash' },
     { value: 'fa-piggy-bank', label: 'Savings' },
     { value: 'fa-train', label: 'Transport' },
-    { value: 'fa-wifi', label: 'Internet' },
+    { value: 'fa-bicycle', label: 'Cycling' },
     { value: 'fa-mug-hot', label: 'Cafe' },
-    { value: 'fa-child', label: 'Family' }
+    { value: 'fa-child', label: 'Family' },
+    { value: 'fa-baby', label: 'Baby' },
+    { value: 'fa-dumbbell', label: 'Fitness' },
+    { value: 'fa-spa', label: 'Wellness' },
+    { value: 'fa-music', label: 'Music' },
+    { value: 'fa-headphones', label: 'Audio' },
+    { value: 'fa-tv', label: 'Entertainment' },
+    { value: 'fa-camera', label: 'Photography' },
+    { value: 'fa-calendar-days', label: 'Events' },
+    { value: 'fa-receipt', label: 'Bills' },
+    { value: 'fa-seedling', label: 'Garden' },
+    { value: 'fa-wrench', label: 'Repairs' },
+    { value: 'fa-cloud', label: 'Cloud services' }
 ];
 
 // Budget limits state
@@ -314,6 +335,8 @@ let budgetCalendarSelectedMonth = null;
 const navLinks = document.querySelectorAll('.nav-links [data-tab]');
 const tabContents = document.querySelectorAll('.tab-content');
 const tabTitle = document.getElementById('tab-title');
+const debtsBetaNoticeModal = document.getElementById('debts-beta-notice-modal');
+const debtsBetaNoticeOkBtn = document.getElementById('debts-beta-notice-ok');
 const recordModal = document.getElementById('record-modal');
 const recordForm = document.getElementById('record-form');
 const cancelModalBtn = document.getElementById('cancel-modal');
@@ -323,6 +346,7 @@ const recordCategorySelect = document.getElementById('record-category');
 const recordPersonSelect = document.getElementById('record-person');
 const recordSavingsAccountSelect = document.getElementById('record-savings-account');
 const recordSavingsSourceSelect = document.getElementById('record-savings-source');
+const recordEntryModeInput = document.getElementById('record-entry-mode');
 const recordFormatTypeSelect = document.getElementById('record-format-type');
 const combinedTransactionsSection = document.getElementById('combined-transactions-section');
 const combinedTransactionsList = document.getElementById('combined-transactions-list');
@@ -364,6 +388,10 @@ let currentDetailRecordId = null;
 let isPrivacyMode = false;
 
 // Category Edit Modal Elements
+const categoryAddModal = document.getElementById('category-add-modal');
+const categoryAddForm = document.getElementById('category-add-form');
+const cancelCategoryAddBtn = document.getElementById('cancel-category-add-modal');
+const closeCategoryAddBtn = document.getElementById('close-category-add-modal');
 const categoryEditModal = document.getElementById('category-edit-modal');
 const categoryEditForm = document.getElementById('category-edit-form');
 const editCategoryIdInput = document.getElementById('edit-category-id');
@@ -1067,7 +1095,10 @@ function initEventListeners() {
     }
 
     // Categories
-    newCategoryBtn.addEventListener('click', handleAddCategory);
+    newCategoryBtn.addEventListener('click', openAddCategoryModal);
+    categoryAddForm.addEventListener('submit', handleAddCategory);
+    cancelCategoryAddBtn.addEventListener('click', closeAddCategoryModal);
+    closeCategoryAddBtn.addEventListener('click', closeAddCategoryModal);
 
     // People
     if (newPersonBtn) {
@@ -1101,6 +1132,7 @@ function initEventListeners() {
     }
 
     // Selective Reset
+    ensureDebtResetOption();
     if (selectiveResetBtn) {
         selectiveResetBtn.addEventListener('click', handleSelectiveReset);
     } else {
@@ -1117,6 +1149,10 @@ function initEventListeners() {
         updateCategoryDropdowns();
         toggleItemField();
         updateSavingsSourceField();
+    });
+
+    document.querySelectorAll('[data-record-entry-mode]').forEach(button => {
+        button.addEventListener('click', () => setRecordEntryMode(button.dataset.recordEntryMode));
     });
 
     // Record Format Type Toggle (Single vs Combined)
@@ -1289,8 +1325,19 @@ function initEventListeners() {
         if (e.target === recordDetailsModal) closeDetailsModal();
         if (e.target === accountModal) closeAccountModal();
         if (e.target === transactionModal) closeTransactionModal();
+        if (e.target === categoryAddModal) closeAddCategoryModal();
         if (e.target === categoryEditModal) closeCategoryEditModal();
+        if (e.target === debtsBetaNoticeModal) closeDebtsBetaNotice();
     });
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && categoryAddModal?.classList.contains('active')) {
+            closeAddCategoryModal();
+        }
+        if (e.key === 'Escape' && debtsBetaNoticeModal?.classList.contains('active')) {
+            closeDebtsBetaNotice();
+        }
+    });
+    debtsBetaNoticeOkBtn?.addEventListener('click', closeDebtsBetaNotice);
 
     // Handle window resize for chart container
     window.addEventListener('resize', () => {
@@ -1640,7 +1687,7 @@ function toggleItemField() {
     const formatType = recordFormatTypeSelect?.value || 'single';
     const recordType = recordTypeSelect?.value || 'spending';
 
-    if (recordType === 'income') {
+    if (recordType === 'income' && recordEntryModeInput?.value !== 'savings') {
         itemFieldContainer.style.display = 'none';
         recordItem.removeAttribute('required');
     } else {
@@ -1736,13 +1783,18 @@ function toggleRecordFormat() {
 function updateSavingsAccountDropdown() {
     if (!recordSavingsAccountSelect) return;
     const selectedValue = recordSavingsAccountSelect.value;
-    recordSavingsAccountSelect.innerHTML = '<option value="">No Savings Account</option>' +
+    const placeholder = recordEntryModeInput?.value === 'savings'
+        ? 'Select savings account'
+        : 'Main balance';
+    recordSavingsAccountSelect.innerHTML = `<option value="">${placeholder}</option>` +
         savingsAccounts.map(acc => `<option value="${acc.id}">${acc.name}</option>`).join('');
     recordSavingsAccountSelect.value = selectedValue;
 }
 
 function updateSavingsBeneficiaryField() {
-    const savingsAccountId = recordSavingsAccountSelect?.value;
+    const savingsAccountId = recordEntryModeInput?.value === 'savings'
+        ? recordSavingsAccountSelect?.value
+        : '';
     const beneficiaryGroup = document.getElementById('savings-beneficiary-group');
     const beneficiarySelect = document.getElementById('record-savings-beneficiary');
 
@@ -1769,7 +1821,8 @@ function updateSavingsBeneficiaryField() {
 function updateSavingsSourceField() {
     const sourceGroup = document.getElementById('savings-source-group');
     if (!sourceGroup) return;
-    const showSource = !!recordSavingsAccountSelect?.value && recordTypeSelect?.value === 'income';
+    const showSource = recordEntryModeInput?.value === 'savings' &&
+        !!recordSavingsAccountSelect?.value && recordTypeSelect?.value === 'income';
     sourceGroup.style.display = showSource ? 'block' : 'none';
     if (!showSource && recordSavingsSourceSelect) recordSavingsSourceSelect.value = 'current';
 }
@@ -1876,7 +1929,7 @@ function renderCombinedTransactions() {
                     <div class="form-group">
                         <label>Savings Account (Optional)</label>
                         <select onchange="updateCombinedTransaction(${transaction.id}, 'savingsAccountId', this.value)">
-                            <option value="">No Savings Account</option>
+                            <option value="">Main balance</option>
                             ${savingsAccounts.map(acc =>
             `<option value="${acc.id}" ${transaction.savingsAccountId == acc.id ? 'selected' : ''}>${acc.name}</option>`
         ).join('')}
@@ -2348,6 +2401,126 @@ function setMoreMenuOpen(isOpen) {
     document.body.classList.toggle('more-menu-open', isOpen);
 }
 
+async function refreshDebtReminders() {
+    try {
+        // const debts = await getAll(STORE_DEBTS);
+        const debts = (await getAll(STORE_DEBTS)).map(debtNormalize);
+        const today = new Date();
+        const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        const dueSoon = [];
+        const overdue = [];
+        if (currentTab === 'debts') {
+            document.querySelectorAll('[data-debt-reminder-status]').forEach(badge => badge.remove());
+        }
+        debts.forEach(debt => {
+            if (debt.status !== 'active' || !debt.reminderEnabled ||
+                typeof debtGetNextPaymentDate !== 'function') return;
+            const dueDate = debtGetNextPaymentDate(debt);
+            if (!dueDate) return;
+            const date = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+            const days = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) -
+                Date.UTC(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate())) / 86400000);
+            const reminderDays = Math.max(0, Number(debt.reminderDaysBefore) || 0);
+            const status = days < 0 ? 'overdue' : days <= reminderDays ? 'soon' : '';
+            if (status === 'overdue') overdue.push(debt);
+            if (status === 'soon') dueSoon.push(debt);
+
+            if (currentTab === 'debts') {
+                const card = [...document.querySelectorAll('.debt-card')].find(item =>
+                    String(item.querySelector('[data-debt-id]')?.dataset.debtId) === String(debt.id)
+                );
+                const badges = card?.querySelector('.debt-card-badges');
+                if (badges) {
+                    badges.querySelector('[data-debt-reminder-status]')?.remove();
+                    if (status) {
+                        const badge = document.createElement('span');
+                        // badge.className = `debt-reminder-badge debt-reminder-badge--${status}`;
+                        badge.className = `debt-type-chip debt-due debt-due--${status}`;
+                        badge.dataset.debtReminderStatus = status;
+                        badge.textContent = status === 'overdue' ? 'Overdue' : 'Due soon';
+                        badges.appendChild(badge);
+                    }
+                }
+            }
+        });
+        if (dueSoon.length || overdue.length) {
+            const reminderSignature = [
+                formatDateLocal(todayStart),
+                `overdue:${overdue.map(debt => String(debt.id)).sort().join(',')}`,
+                `soon:${dueSoon.map(debt => String(debt.id)).sort().join(',')}`
+            ].join('|');
+            const storageKey = 'floosy_debt_reminder_signature';
+            if (localStorage.getItem(storageKey) !== reminderSignature) {
+                localStorage.setItem(storageKey, reminderSignature);
+                showToast(
+                    `${overdue.length} overdue payment${overdue.length === 1 ? '' : 's'}; ` +
+                    `${dueSoon.length} due soon.`,
+                    'warning'
+                );
+            }
+        }
+    } catch (error) {
+        console.error('Could not load debt reminders:', error);
+        showToast(`Could not load debt reminders: ${error.message}`, 'error');
+    }
+}
+
+async function refreshDebtTabSummary() {
+    const remainingElement = document.getElementById('debts-summary-remaining');
+    const monthlyElement = document.getElementById('debts-summary-monthly');
+    const countElement = document.getElementById('debts-summary-count');
+    const dateElement = document.getElementById('debts-summary-date');
+    if (!remainingElement || !monthlyElement || !countElement || !dateElement) return;
+    try {
+        // const activeDebts = (await getAll(STORE_DEBTS))
+        //     .filter(debt => debt.status === 'active');
+        const activeDebts = (await getAll(STORE_DEBTS))
+            .map(debtNormalize)
+            .filter(debt => debt.status === 'active');
+        let remainingCents = 0;
+        let monthlyCommitmentCents = 0;
+        const completionDates = [];
+        activeDebts.forEach(debt => {
+            const state = debtGetState(debt);
+            const debtRemainingCents = Math.max(0, Math.round(debtRoundCents(state.balance) * 100));
+            const installmentCents = Math.max(0, Math.round(debtRoundCents(debt.monthlyPayment) * 100));
+            const frequency = Math.max(1, Number(debt.frequencyMonths) || 1);
+            remainingCents += debtRemainingCents;
+            monthlyCommitmentCents += Math.round(installmentCents / frequency);
+            if (debt.kind === 'subscription') return;
+
+            if (debt.termMonths !== null && debt.termMonths !== undefined &&
+                typeof debtGetLastPaymentDate === 'function') {
+                const lastPaymentDate = debtGetLastPaymentDate(debt);
+                if (lastPaymentDate) completionDates.push({ date: lastPaymentDate, estimate: false });
+                return;
+            }
+            if (debtRemainingCents > 0 && installmentCents > 0 &&
+                typeof debtGetNextPaymentDate === 'function') {
+                const nextPaymentDate = debtGetNextPaymentDate(debt);
+                if (!nextPaymentDate) return;
+                const remainingPayments = Math.ceil(debtRemainingCents / installmentCents);
+                completionDates.push({
+                    date: debtAddMonths(nextPaymentDate, (remainingPayments - 1) * frequency),
+                    estimate: true
+                });
+            }
+        });
+        const latestCompletion = completionDates.reduce((latest, item) =>
+            !latest || item.date > latest.date ? item : latest, null);
+        remainingElement.textContent = `$${formatCurrency(remainingCents / 100)}`;
+        monthlyElement.textContent = `$${formatCurrency(monthlyCommitmentCents / 100)}`;
+        countElement.textContent = String(activeDebts.length);
+        dateElement.textContent = latestCompletion
+            ? `${latestCompletion.date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}` +
+                `${latestCompletion.estimate ? ' (estimate)' : ''}`
+            : 'n/a';
+    } catch (error) {
+        console.error('Could not update debt summary:', error);
+        showToast(`Could not update debt summary: ${error.message}`, 'error');
+    }
+}
+
 async function refreshData() {
     records = await getAll(STORE_RECORDS);
     categories = await getAll(STORE_CATEGORIES);
@@ -2386,6 +2559,8 @@ async function refreshData() {
     populateAnalyticsFilterDropdowns();
 
     await renderAll();
+    await refreshDebtReminders();
+    if (currentTab === 'debts') await refreshDebtTabSummary();
 }
 
 async function ensureDebtRepaymentCategory() {
@@ -2507,12 +2682,31 @@ async function switchTab(tabId) {
     document.body.classList.remove('filter-open');
 
     await renderAll();
+    if (tabId === 'debts') {
+        await refreshDebtTabSummary();
+        await refreshDebtReminders();
+        openDebtsBetaNotice();
+    }
     if (tabId === 'savings') {
         updateSavingsAccountNameMarquees();
     }
 
     // Scroll to top on tab switch
     window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function openDebtsBetaNotice() {
+    if (!debtsBetaNoticeModal) return;
+    debtsBetaNoticeModal.classList.add('active');
+    debtsBetaNoticeModal.setAttribute('aria-hidden', 'false');
+    debtsBetaNoticeOkBtn?.focus();
+}
+
+function closeDebtsBetaNotice() {
+    if (!debtsBetaNoticeModal) return;
+    debtsBetaNoticeModal.classList.remove('active');
+    debtsBetaNoticeModal.setAttribute('aria-hidden', 'true');
+    document.getElementById('nav-more-toggle')?.focus();
 }
 
 async function renderAll() {
@@ -3186,7 +3380,9 @@ async function renderDashboard() {
     if (heroSpendingEl) heroSpendingEl.innerHTML = `<span class="dollar-icon spending-icon">$</span><span class="amount-num">${formatCurrency(spending)}</span>`;
     if (heroSavedEl) heroSavedEl.innerHTML = `Saved: <span class="dollar-icon savings-icon">$</span><span class="amount-num">${formatCurrency(saved)}</span>`;
     if (heroIncomeEl) heroIncomeEl.innerHTML = `<span class="dollar-icon income-icon">$</span><span class="amount-num">${formatCurrency(income)}</span>`;
-    if (heroThisMonthValEl) heroThisMonthValEl.innerHTML = `<span class="currency-sign">$</span><span class="amount-num">${formatCurrency(Math.abs(balance))}</span>`;
+    if (heroThisMonthValEl) {
+        heroThisMonthValEl.innerHTML = `<span class="currency-sign" data-privacy-value>${balance >= 0 ? '+$' : '-$'}</span><span class="amount-num" data-privacy-value>${formatCurrency(Math.abs(balance))}</span>`;
+    }
 
     // Show debt breakdown in hero section when debt is present
     const heroDebtBreakdownEl = document.getElementById('hero-debt-breakdown');
@@ -4725,6 +4921,29 @@ function renderRecords() {
                     </div>
                 </td>
             `;
+            if (r.managedByDebt === true && r.debtId !== undefined && r.debtId !== null) {
+                const itemCell = tr.querySelector('.item-cell');
+                if (itemCell) {
+                    const debtBadge = document.createElement('button');
+                    debtBadge.type = 'button';
+                    debtBadge.className = 'category-badge badge-debt';
+                    debtBadge.textContent = 'Managed by Debt';
+                    debtBadge.addEventListener('click', async event => {
+                        event.stopPropagation();
+                        try {
+                            await switchTab('debts');
+                            if (typeof debtOpenDetail !== 'function') {
+                                throw new Error('Debt details are unavailable.');
+                            }
+                            await debtOpenDetail(r.debtId);
+                        } catch (error) {
+                            console.error('Could not open the linked debt:', error);
+                            showToast(`Could not open the linked debt: ${error.message}`, 'error');
+                        }
+                    });
+                    itemCell.appendChild(debtBadge);
+                }
+            }
             tbody.appendChild(tr);
         });
     });
@@ -4984,8 +5203,8 @@ async function renderFilterKPIs(filteredRecords, filterCategory, filterPerson, f
     const kpiCard = document.getElementById('analytics-filter-kpis');
     if (!kpiContainer || !kpiCard) return;
 
-    // Always show KPIs
-    kpiCard.style.display = 'block';
+    // Let the Insights card's stylesheet control its layout.
+    kpiCard.style.display = '';
 
     // Calculate totals for filtered context
     let contextIncome = 0;
@@ -6099,6 +6318,50 @@ async function openSavingsTransactionDetails(txId, accId) {
 }
 
 // Modal Management
+function setRecordEntryMode(mode, { preserveType = false } = {}) {
+    if (!recordEntryModeInput || !['transaction', 'savings'].includes(mode)) return;
+    const isSavingsMode = mode === 'savings';
+    recordEntryModeInput.value = mode;
+    document.querySelectorAll('[data-record-entry-mode]').forEach(button => {
+        const isActive = button.dataset.recordEntryMode === mode;
+        button.classList.toggle('active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+    });
+
+    const accountGroup = document.getElementById('record-savings-account-group');
+    const formatTypeGroup = document.getElementById('record-format-type-group');
+    const typeHint = document.getElementById('record-type-hint');
+    if (accountGroup) accountGroup.style.display = isSavingsMode ? 'block' : 'none';
+    if (formatTypeGroup) formatTypeGroup.style.display = isSavingsMode ? 'none' : 'block';
+    if (typeHint) typeHint.hidden = !isSavingsMode;
+    if (recordSavingsAccountSelect) {
+        recordSavingsAccountSelect.required = isSavingsMode;
+        recordSavingsAccountSelect.disabled = !isSavingsMode;
+        if (!isSavingsMode) recordSavingsAccountSelect.value = '';
+    }
+
+    if (recordFormatTypeSelect) {
+        recordFormatTypeSelect.disabled = isSavingsMode;
+        if (isSavingsMode) recordFormatTypeSelect.value = 'single';
+    }
+    if (recordTypeSelect) {
+        recordTypeSelect.querySelectorAll('option').forEach(option => {
+            option.disabled = isSavingsMode && !['income', 'spending'].includes(option.value);
+        });
+        if (!preserveType) {
+            recordTypeSelect.value = isSavingsMode ? 'income' : 'spending';
+            if (recordSavingsSourceSelect) recordSavingsSourceSelect.value = 'current';
+        }
+    }
+
+    updateSavingsAccountDropdown();
+    toggleRecordFormat();
+    updateCategoryDropdowns();
+    toggleItemField();
+    updateSavingsSourceField();
+    updateSavingsBeneficiaryField();
+}
+
 function openModal(record = null) {
     const modalTitle = document.getElementById('modal-title');
     const recordId = document.getElementById('record-id');
@@ -6109,6 +6372,9 @@ function openModal(record = null) {
     const recordQuantity = document.getElementById('record-quantity');
     const recordNotes = document.getElementById('record-notes');
     const recordSavingsAccount = document.getElementById('record-savings-account');
+    const linkedSavingsTransaction = record?.isSavingsTransfer
+        ? savingsTransactions.find(transaction => Number(transaction.linkedRecordId) === Number(record.id))
+        : null;
 
     // Reset combined transactions
     combinedTransactions = [];
@@ -6118,13 +6384,15 @@ function openModal(record = null) {
         modalTitle.textContent = 'Edit Transaction';
         recordId.value = record.id;
         recordFormatTypeSelect.value = record.formatType || 'single';
-        recordTypeSelect.value = record.type;
+        recordTypeSelect.value = linkedSavingsTransaction
+            ? (linkedSavingsTransaction.type === 'deposit' ? 'income' : 'spending')
+            : record.type;
         recordDate.value = record.date;
         recordItem.value = record.item || '';
         recordAmount.value = record.amount;
         recordQuantity.value = record.quantity || '';
         recordNotes.value = record.notes || '';
-        recordSavingsAccount.value = record.savingsAccountId || '';
+        recordSavingsAccount.value = linkedSavingsTransaction?.accountId || record.savingsAccountId || '';
 
         // If it's a combined transaction, load the combined transactions
         if (record.formatType === 'combined' && record.combinedTransactions) {
@@ -6141,24 +6409,42 @@ function openModal(record = null) {
                 combinedCategoryField.value = record.category || '';
             }
         }
-
-        updateCategoryDropdowns();
-        recordCategory.value = record.category;
-        updatePersonDropdown();
-        recordPersonSelect.value = record.person || '';
     } else {
         modalTitle.textContent = 'Add Transaction';
         recordForm.reset();
         recordId.value = '';
         recordDate.value = formatDateLocal(new Date());
         recordFormatTypeSelect.value = 'single';
-        updateCategoryDropdowns();
+    }
+
+    const entryMode = record && (
+        record.entryMode === 'savings' ||
+        record.isSavingsTransfer ||
+        (!!record.savingsAccountId && record.savingsTransactionType)
+    ) ? 'savings' : 'transaction';
+    recordEntryModeInput.value = entryMode;
+    setRecordEntryMode(entryMode, { preserveType: true });
+    if (record) {
+        recordSavingsAccount.value = entryMode === 'savings'
+            ? linkedSavingsTransaction?.accountId || record.savingsAccountId || ''
+            : '';
+        recordSavingsSourceSelect.value = entryMode === 'savings'
+            ? record.savingsSource || 'current'
+            : 'current';
+        updateSavingsBeneficiaryField();
+        updateSavingsSourceField();
+        recordCategory.value = linkedSavingsTransaction?.category ||
+            (record.isSavingsTransfer ? '' : record.category) || '';
+        updatePersonDropdown();
+        recordPersonSelect.value = linkedSavingsTransaction?.person || record.person || '';
+    } else {
+        recordSavingsAccount.value = '';
+        recordSavingsSourceSelect.value = 'current';
     }
 
     toggleRecordFormat();
     toggleItemField();
     updateSavingsSourceField();
-    if (recordSavingsSourceSelect) recordSavingsSourceSelect.value = 'current';
 
     // Render combined transactions if applicable
     if (recordFormatTypeSelect.value === 'combined') {
@@ -6184,9 +6470,21 @@ async function handleRecordSubmit(e) {
 
     const id = document.getElementById('record-id').value;
     const formatType = recordFormatTypeSelect.value;
-    const savingsAccountId = document.getElementById('record-savings-account')?.value || '';
+    const entryMode = recordEntryModeInput?.value || 'transaction';
+    const savingsAccountId = entryMode === 'savings'
+        ? document.getElementById('record-savings-account')?.value || ''
+        : '';
     const date = document.getElementById('record-date')?.value || '';
     const notes = document.getElementById('record-notes')?.value || '';
+
+    if (entryMode === 'savings' && !savingsAccountId) {
+        showToast('Choose a savings account.', 'warning');
+        return;
+    }
+    if (entryMode === 'savings' && !['income', 'spending'].includes(recordTypeSelect.value)) {
+        showToast('Choose Income or Spending for a savings transaction.', 'warning');
+        return;
+    }
 
     // Get savings account beneficiary (owner) if savings account is selected
     let savingsBeneficiary = '';
@@ -6341,8 +6639,9 @@ async function handleRecordSubmit(e) {
 
         const category = document.getElementById('record-category')?.value || '';
         const itemInput = document.getElementById('record-item')?.value || '';
-        // Use item if provided, otherwise use category name for spending/AR (income doesn't need item)
-        const item = type === 'income' ? '' : (itemInput || category);
+        const item = entryMode === 'savings'
+            ? (itemInput || category)
+            : (type === 'income' ? '' : (itemInput || category));
 
         const savingsIncomeUsesCurrentBalance = savingsAccountId && type === 'income' &&
             (recordSavingsSourceSelect?.value || 'current') === 'current';
@@ -6350,63 +6649,79 @@ async function handleRecordSubmit(e) {
 
         // Savings spending and external income belong only to the savings store.
         if (savingsAccountId && (type === 'income' || type === 'spending')) {
-            const transactionType = existingTransfer ? 'deposit' : (type === 'income' ? 'deposit' : 'withdrawal');
+            const transactionType = type === 'income' ? 'deposit' : 'withdrawal';
             const savingsTransaction = {
                 accountId: parseInt(savingsAccountId),
                 type: transactionType,
                 amount: amount,
                 date: date,
                 item: item,
+                category,
                 person: document.getElementById('record-person')?.value || '',
                 notes: `${type === 'income' ? 'Income' : 'Spending'}: ${category}${item && item !== category ? ' - ' + item : ''}`,
+                entryMode: 'savings',
+                savingsSource: recordSavingsSourceSelect?.value || 'current',
                 linkedRecordId: 0
             };
 
             try {
-                const linkedTransfer = existingTransfer ? savingsTransactions.find(tx => tx.linkedRecordId === existingTransfer.id) : null;
+                const linkedTransfer = existingTransfer
+                    ? savingsTransactions.find(tx => Number(tx.linkedRecordId) === Number(existingTransfer.id))
+                    : null;
+                if (existingTransfer && !linkedTransfer) {
+                    throw new Error('The linked savings transaction could not be found.');
+                }
                 if (existingTransfer && linkedTransfer) {
                     linkedTransfer.accountId = parseInt(savingsAccountId);
                     linkedTransfer.type = transactionType;
                     linkedTransfer.amount = amount;
                     linkedTransfer.date = date;
                     linkedTransfer.item = item;
+                    linkedTransfer.category = category;
                     linkedTransfer.person = savingsTransaction.person;
                     linkedTransfer.notes = notes;
+                    linkedTransfer.savingsSource = savingsTransaction.savingsSource;
+                    linkedTransfer.linkedRecordId = savingsIncomeUsesCurrentBalance ? existingTransfer.id : 0;
                     await updateRecord(STORE_SAVINGS_TRANSACTIONS, linkedTransfer);
 
-                    existingTransfer.item = item;
-                    existingTransfer.amount = amount;
-                    existingTransfer.date = date;
-                    existingTransfer.savingsAccountId = savingsAccountId;
-                    existingTransfer.savingsBeneficiary = savingsBeneficiary;
-                    existingTransfer.notes = notes;
-                    await updateRecord(STORE_RECORDS, existingTransfer);
+                    if (savingsIncomeUsesCurrentBalance) {
+                        existingTransfer.item = item;
+                        existingTransfer.amount = amount;
+                        existingTransfer.date = date;
+                        existingTransfer.person = savingsTransaction.person;
+                        existingTransfer.savingsAccountId = parseInt(savingsAccountId);
+                        existingTransfer.savingsBeneficiary = savingsBeneficiary;
+                        existingTransfer.notes = notes;
+                        await updateRecord(STORE_RECORDS, existingTransfer);
+                    } else {
+                        await remove(STORE_RECORDS, existingTransfer.id);
+                    }
                 } else {
-                const savingsTransactionId = await add(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
+                    const savingsTransactionId = await add(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
 
-                // A current-balance income is a transfer out of the wallet. This
-                // excluded record supplies the wallet balance effect without KPI income.
-                if (savingsIncomeUsesCurrentBalance) {
-                    const transferRecordId = await add(STORE_RECORDS, {
-                        formatType: 'single',
-                        type: 'spending',
-                        date,
-                        timestamp: Date.now(),
-                        item,
-                        category: 'Savings Transfer',
-                        person: document.getElementById('record-person')?.value || '',
-                        amount,
-                        quantity: document.getElementById('record-quantity')?.value || '1',
-                        notes,
-                        savingsAccountId,
-                        savingsBeneficiary,
-                        isSavingsTransfer: true,
-                        savingsTransactionType: transactionType
-                    });
-                    savingsTransaction.linkedRecordId = transferRecordId;
-                    savingsTransaction.id = savingsTransactionId;
-                    await updateRecord(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
-                }
+                    // A current-balance income is a transfer out of the wallet, not KPI income.
+                    if (savingsIncomeUsesCurrentBalance) {
+                        const transferRecordId = await add(STORE_RECORDS, {
+                            formatType: 'single',
+                            type: 'spending',
+                            date,
+                            timestamp: Date.now(),
+                            item,
+                            category: 'Savings Transfer',
+                            person: document.getElementById('record-person')?.value || '',
+                            amount,
+                            quantity: document.getElementById('record-quantity')?.value || '1',
+                            notes,
+                            savingsAccountId: parseInt(savingsAccountId),
+                            savingsBeneficiary,
+                            isSavingsTransfer: true,
+                            savingsTransactionType: transactionType,
+                            entryMode: 'savings'
+                        });
+                        savingsTransaction.linkedRecordId = transferRecordId;
+                        savingsTransaction.id = savingsTransactionId;
+                        await updateRecord(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
+                    }
                 }
             } catch (error) {
                 console.error('Error saving savings transaction:', error);
@@ -6435,7 +6750,8 @@ async function handleRecordSubmit(e) {
                 savingsAccountId: savingsAccountId,
                 savingsBeneficiary: savingsBeneficiary,
                 isSavingsTransfer: false,
-                savingsTransactionType: null
+                savingsTransactionType: null,
+                entryMode: 'transaction'
             };
 
             if (type === 'account_payable') {
@@ -7192,6 +7508,10 @@ function renderSettings() {
     });
     const incomeCategories = sortCategories(categories.filter(category => category.type === 'income'));
     const spendingCategories = sortCategories(categories.filter(category => category.type === 'spending'));
+    document.getElementById('income-category-count').textContent = String(incomeCategories.length);
+    document.getElementById('spending-category-count').textContent = String(spendingCategories.length);
+    document.getElementById('income-category-group-count').textContent = String(incomeCategories.length);
+    document.getElementById('spending-category-group-count').textContent = String(spendingCategories.length);
     const visibleCategories = categorySet => {
         if (categoriesExpanded) return categorySet;
         const visible = categorySet.slice(0, collapsedLimit);
@@ -7231,7 +7551,7 @@ function renderSettings() {
                     <div style="display: flex; align-items: center; gap: 0.6rem; min-width: 0; flex: 1;">
                         <i class="fas ${categoryIcon} category-item-icon" style="color: ${catColor};" aria-hidden="true"></i>
                         <div style="min-width: 0; flex: 1;">
-                        <strong style="color: ${catColor}; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 0.15rem; font-weight: 700;">${cat.name}</strong>
+                        <strong style="color: #111827; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 0.15rem; font-weight: 700;">${cat.name}</strong>
                         <span class="category-badge" style="background: ${badgeBg}; color: ${badgeColor}; border: ${badgeBorder}; padding: 0.15rem 0.5rem; font-size: 0.72rem; border-radius: var(--radius-sm); text-transform: capitalize; font-weight: 600;">${cat.type}</span>
                         ${isRequired ? '<span class="category-required-label">Required</span>' : ''}
                     </div>
@@ -7323,7 +7643,22 @@ function renderSettings() {
     }
 }
 
-async function handleAddCategory() {
+function openAddCategoryModal() {
+    if (!categoryAddModal) return;
+    categoryAddModal.classList.add('active');
+    categoryAddModal.setAttribute('aria-hidden', 'false');
+    document.getElementById('new-category-name').focus();
+}
+
+function closeAddCategoryModal() {
+    if (!categoryAddModal) return;
+    categoryAddModal.classList.remove('active');
+    categoryAddModal.setAttribute('aria-hidden', 'true');
+    newCategoryBtn?.focus();
+}
+
+async function handleAddCategory(e) {
+    e.preventDefault();
     const nameInput = document.getElementById('new-category-name');
     const typeSelect = document.getElementById('new-category-type');
     const colorInput = document.getElementById('new-category-color');
@@ -7333,13 +7668,24 @@ async function handleAddCategory() {
     const color = colorInput ? colorInput.value : '#355872';
     const icon = getCategoryIconValue(iconSelect?.value);
 
-    if (name) {
+    if (!name) {
+        showToast('Please enter a category name.', 'warning');
+        nameInput.focus();
+        return;
+    }
+
+    try {
         await add(STORE_CATEGORIES, { name, type, color, icon });
         nameInput.value = '';
+        typeSelect.value = 'spending';
         if (colorInput) colorInput.value = '#355872';
         if (iconSelect) iconSelect.value = 'fa-tag';
         updateCategoryIconPreview('new-category-icon', 'new-category-icon-preview');
         await refreshData();
+        closeAddCategoryModal();
+    } catch (error) {
+        console.error('Error adding category:', error);
+        showToast('Failed to add category. Please try again.', 'error');
     }
 }
 
@@ -7465,6 +7811,7 @@ async function handleExport() {
         recurringIncome: await getAll(STORE_RECURRING_INCOME),
         plannedEvents: await getAll(STORE_PLANNED_EVENTS),
         trackedItems: await getAll(STORE_TRACKED_ITEMS),
+        debts: await getAll(STORE_DEBTS),
         exportedAt
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -7613,10 +7960,52 @@ async function handleImport(e) {
                             importedRecords.push({ record: r, id: newRecordId });
                         }
 
+                        const debtIdMap = new Map();
+                        const replacesDebts = Array.isArray(data.debts);
+                        if (replacesDebts) {
+                            await clearStore(STORE_DEBTS);
+                            for (const debt of data.debts) {
+                                const oldDebtId = debt.id;
+                                if (debt.accountId !== undefined && debt.accountId !== null) {
+                                    const mappedAccountId = savingsAccountIdMap.get(String(debt.accountId)) ??
+                                        savingsAccountIdMap.get(debt.accountId);
+                                    if (mappedAccountId !== undefined) debt.accountId = mappedAccountId;
+                                }
+                                if (Array.isArray(debt.payments)) {
+                                    debt.payments = debt.payments.map(payment => {
+                                        if (payment.loggedTransactionId === null ||
+                                            payment.loggedTransactionId === undefined) return payment;
+                                        return {
+                                            ...payment,
+                                            loggedTransactionId:
+                                                recordIdMap.get(String(payment.loggedTransactionId)) ?? null
+                                        };
+                                    });
+                                }
+                                delete debt.id;
+                                const newDebtId = await add(STORE_DEBTS, debt);
+                                if (oldDebtId !== undefined && oldDebtId !== null) {
+                                    debtIdMap.set(String(oldDebtId), newDebtId);
+                                }
+                            }
+                        } else {
+                            const preservedDebts = await getAll(STORE_DEBTS);
+                            for (const debt of preservedDebts) {
+                                if (!Array.isArray(debt.payments)) continue;
+                                debt.payments = debt.payments.map(payment => ({
+                                    ...payment,
+                                    loggedTransactionId: null
+                                }));
+                                await updateRecord(STORE_DEBTS, debt);
+                            }
+                        }
+
                         for (const importedRecord of importedRecords) {
                             const { record, id } = importedRecord;
                             let referencesUpdated = false;
-                            ['debtId', 'carriedForwardFrom'].forEach(referenceField => {
+                            // ['debtId', 'carriedForwardFrom'].forEach(referenceField => {
+                            (record.managedByDebt ? ['carriedForwardFrom'] : ['debtId', 'carriedForwardFrom'])
+                                .forEach(referenceField => {
                                 const oldReference = record[referenceField];
                                 if (oldReference === undefined || oldReference === null) return;
                                 const mappedReference = recordIdMap.get(String(oldReference));
@@ -7625,6 +8014,15 @@ async function handleImport(e) {
                                     referencesUpdated = true;
                                 }
                             });
+
+                            if (record.managedByDebt && record.debtId !== undefined &&
+                                record.debtId !== null && replacesDebts) {
+                                const mappedDebtId = debtIdMap.get(String(record.debtId)) ?? null;
+                                if (mappedDebtId !== record.debtId) {
+                                    record.debtId = mappedDebtId;
+                                    referencesUpdated = true;
+                                }
+                            }
 
                             if (Array.isArray(record.originRecordIds)) {
                                 const mappedOriginIds = record.originRecordIds.map(originId =>
@@ -7697,6 +8095,7 @@ async function handleImport(e) {
 async function handleReset() {
     if (await showConfirm('Are you sure you want to reset the entire database? This will delete all user data and restore default categories.')) {
         await resetDB();
+        await clearStore(STORE_DEBTS);
         await refreshData();
         combinedTransactions = [];
         combinedTransactionIdCounter = 0;
@@ -7713,6 +8112,21 @@ function handleResetTypeChange() {
     }
 }
 
+function ensureDebtResetOption() {
+    const recordsInput = document.getElementById('reset-records');
+    if (!recordsInput || document.getElementById('reset-debts')) return;
+    const reference = recordsInput.closest('label') || recordsInput.parentElement;
+    if (!reference) return;
+    const option = document.createElement('label');
+    option.className = reference.className;
+    option.htmlFor = 'reset-debts';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.id = 'reset-debts';
+    option.append(checkbox, document.createTextNode(' Debts'));
+    reference.insertAdjacentElement('afterend', option);
+}
+
 async function handleSelectiveReset() {
     const resetType = resetTypeSelect.value;
     const resetRecords = document.getElementById('reset-records')?.checked || false;
@@ -7720,9 +8134,10 @@ async function handleSelectiveReset() {
     const resetPlanner = document.getElementById('reset-planner')?.checked || false;
     const resetCategories = document.getElementById('reset-categories')?.checked || false;
     const resetPeople = document.getElementById('reset-people')?.checked || false;
+    const resetDebts = document.getElementById('reset-debts')?.checked || false;
 
     // Validate at least one option is selected
-    if (!resetRecords && !resetSavings && !resetPlanner && !resetCategories && !resetPeople) {
+    if (!resetRecords && !resetSavings && !resetPlanner && !resetCategories && !resetPeople && !resetDebts) {
         showToast('Please select at least one type of data to reset.', 'warning');
         return;
     }
@@ -7762,6 +8177,9 @@ async function handleSelectiveReset() {
     if (resetPeople) {
         confirmMessage += '• People\n';
     }
+    if (resetDebts) {
+        confirmMessage += '• Debts\n';
+    }
 
     confirmMessage += '\nThis action cannot be undone.';
 
@@ -7778,8 +8196,23 @@ async function handleSelectiveReset() {
             resetSavings,
             resetPlanner,
             resetCategories,
-            resetPeople
+            resetPeople,
+            resetDebts
         });
+
+        if (resetDebts) {
+            await clearStore(STORE_DEBTS);
+        } else if (resetRecords) {
+            const debtsToUpdate = await getAll(STORE_DEBTS);
+            for (const debt of debtsToUpdate) {
+                if (!Array.isArray(debt.payments)) continue;
+                debt.payments = debt.payments.map(payment => ({
+                    ...payment,
+                    loggedTransactionId: null
+                }));
+                await updateRecord(STORE_DEBTS, debt);
+            }
+        }
 
         await refreshData();
 
@@ -7799,6 +8232,9 @@ async function handleSelectiveReset() {
         }
         if (resetPeople) {
             successMessage += '• All people data cleared\n';
+        }
+        if (resetDebts) {
+            successMessage += '• All debt data cleared\n';
         }
 
         showToast(successMessage, 'success');
@@ -8943,6 +9379,37 @@ function updatePrivacyIcon() {
 // BUDGET FUNCTIONS
 // ========================================
 
+function renderBudgetDebtDueLine(year, month) {
+    // getAll(STORE_DEBTS).then(debts => {
+    getAll(STORE_DEBTS).then(rawDebts => {
+        const debts = rawDebts.map(debtNormalize);
+        if (typeof plannerGetDebtMonthOccurrences !== 'function') {
+            throw new Error('Debt schedule projections are unavailable.');
+        }
+        const occurrences = plannerGetDebtMonthOccurrences(debts, year, month);
+        const dueCents = occurrences.reduce((total, occurrence) =>
+            occurrence.event.isDebtPaid
+                ? total
+                : total + Math.round((Number(occurrence.event.amount) || 0) * 100), 0);
+        let line = document.getElementById('budget-debt-payments-due');
+        if (!line) {
+            line = document.createElement('div');
+            line.id = 'budget-debt-payments-due';
+            line.className = 'budget-debt-payments-due';
+            const anchor = document.getElementById('budget-outlook-spent');
+            if (anchor?.parentElement) {
+                anchor.parentElement.insertAdjacentElement('afterend', line);
+            } else {
+                document.getElementById('budget-limits-list')?.prepend(line);
+            }
+        }
+        line.textContent = `Debt payments due: $${formatCurrency(dueCents / 100)}`;
+    }).catch(error => {
+        console.error('Could not calculate planned debt payments for the budget:', error);
+        showToast(`Could not calculate debt payments due: ${error.message}`, 'error');
+    });
+}
+
 function renderBudget() {
     const container = document.getElementById('budget-limits-list');
     const activeBudgetsEl = document.getElementById('active-budgets-count');
@@ -8955,6 +9422,7 @@ function renderBudget() {
     const now = new Date();
     const currentMonth = now.getMonth();
     const currentYear = now.getFullYear();
+    renderBudgetDebtDueLine(currentYear, currentMonth + 1);
 
     // Get spending records for current month (after last reset)
     const monthlySpending = {};
@@ -9301,9 +9769,14 @@ async function renderUpcomingWidget() {
 
     let plannedEvents = [];
     try {
-        plannedEvents = await getAll(STORE_PLANNED_EVENTS);
+        [plannedEvents, plannerDebts] = await Promise.all([
+            getAll(STORE_PLANNED_EVENTS),
+            getAll(STORE_DEBTS)
+        ]);
     } catch (error) {
         console.error('Failed to load planned events for widget:', error);
+        listContainer.innerHTML = '<div class="upcoming-empty">Planned events could not be loaded</div>';
+        return;
     }
 
     const now = new Date();
@@ -9312,7 +9785,8 @@ async function renderUpcomingWidget() {
     const upcoming = (typeof plannerGetUpcomingOccurrences === 'function'
         ? plannerGetUpcomingOccurrences(plannedEvents, today, horizon)
         : [])
-        .slice(0, 5);
+        .sort((left, right) => left.date.localeCompare(right.date));
+    plannerUpcomingOccurrences = upcoming;
 
     if (upcoming.length === 0) {
         listContainer.innerHTML = '<div class="upcoming-empty">No planned events</div>';
@@ -9322,8 +9796,13 @@ async function renderUpcomingWidget() {
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
 
+    const groups = new Map();
+    upcoming.forEach(occurrence => {
+        if (!groups.has(occurrence.date)) groups.set(occurrence.date, []);
+        groups.get(occurrence.date).push(occurrence);
+    });
     listContainer.innerHTML = '';
-    upcoming.forEach(({ date, event }) => {
+    Array.from(groups.entries()).slice(0, 5).forEach(([date, occurrences]) => {
         const dateObj = parseDateLocal(date);
         const isToday = dateObj.toDateString() === today.toDateString();
         const isTomorrow = dateObj.toDateString() === tomorrow.toDateString();
@@ -9337,21 +9816,60 @@ async function renderUpcomingWidget() {
             dateLabel = `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
         }
 
-        const isIncome = event.type === 'income';
-        const amountPrefix = isIncome ? '+' : '-';
-        const amount = parseFloat(event.amount) || 0;
-        const description = event.category || event.title || (isIncome ? 'Income' : 'Expense');
+        const getFlowType = event => {
+            const mainBalanceType = typeof plannerGetMainBalanceType === 'function'
+                ? plannerGetMainBalanceType(event)
+                : null;
+            return mainBalanceType || (event.type === 'income' || event.type === 'savings' ? 'income' : 'expense');
+        };
+        const income = occurrences
+            .filter(({ event }) => getFlowType(event) === 'income')
+            .reduce((total, { event }) => total + (Number(event.amount) || 0), 0);
+        const expenses = occurrences
+            .filter(({ event }) => getFlowType(event) === 'expense')
+            .reduce((total, { event }) => total + (Number(event.amount) || 0), 0);
+        const allCompleted = occurrences.every(({ event }) =>
+            typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date));
+        const hasCompleted = occurrences.some(({ event }) =>
+            typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date));
+        const hasPending = occurrences.some(({ event }) =>
+            !(typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date)));
+        const amountLabel = income && expenses
+            ? `<span class="currency-sign positive" data-privacy-value>+$${formatCurrency(income)}</span><span class="currency-sign negative" data-privacy-value> −$${formatCurrency(expenses)}</span>`
+            : income
+                ? `<span class="currency-sign positive" data-privacy-value>+$${formatCurrency(income)}</span>`
+                : `<span class="currency-sign negative" data-privacy-value>−$${formatCurrency(expenses)}</span>`;
+        const itemNames = occurrences.map(({ event }) =>
+            event.title || event.category || (event.type === 'income' ? 'Income' : 'Spending'));
+        const itemLabel = itemNames.length > 1
+            ? `${itemNames[0]} +${itemNames.length - 1}`
+            : itemNames[0];
         const item = document.createElement('div');
         item.className = 'upcoming-item';
-        const signColorClass = isIncome ? 'positive' : 'negative';
         item.innerHTML = `
             <span class="upcoming-date">${dateLabel}</span>
-            <span class="upcoming-amount">
-                <span class="currency-sign ${signColorClass}">${amountPrefix}$</span>
-                <span class="amount-value">${formatCurrency(amount)}</span>
+            <span class="upcoming-info">
+              <span class="upcoming-calendar-date"></span>
+              <span class="upcoming-title"></span>
+              <span class="upcoming-amount">${amountLabel}</span>
             </span>
-            <span class="upcoming-desc">${isIncome ? '💰' : '💸'} ${description}</span>
+            <span class="upcoming-actions">
+              <button type="button" class="btn btn-primary upcoming-action-mark" data-planned-action="confirm" data-date="${date}" aria-label="Mark ${occurrences.length} planned transaction${occurrences.length === 1 ? '' : 's'}" ${allCompleted ? 'disabled' : ''}>
+                <i class="fas fa-check" aria-hidden="true"></i><span class="upcoming-action-label">Mark</span>
+              </button>
+              <button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-date="${date}" aria-label="Undo transactions for ${date}" ${hasCompleted ? '' : 'disabled'}>
+                <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
+              </button>
+              <button type="button" class="btn btn-outline upcoming-action-skip" data-planned-action="skip" data-date="${date}" aria-label="Skip planned transactions for ${date}" ${hasPending ? '' : 'disabled'}>
+                <i class="fas fa-forward" aria-hidden="true"></i><span class="upcoming-action-label">Skip</span>
+              </button>
+            </span>
         `;
+        const title = item.querySelector('.upcoming-title');
+        title.textContent = itemLabel;
+        title.title = itemNames.join(', ');
+        item.querySelector('.upcoming-calendar-date').textContent =
+            `${String(dateObj.getDate()).padStart(2, '0')}/${String(dateObj.getMonth() + 1).padStart(2, '0')}`;
         listContainer.appendChild(item);
     });
 }

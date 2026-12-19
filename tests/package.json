@@ -1,7 +1,8 @@
 {
   "private": true,
   "scripts": {
-    "test:debt-migration": "node debt-migration.test.js"
+    "test:debt-migration": "node debt-migration.test.js",
+    "test:planner-flow": "node planner-flow.test.js"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.4"

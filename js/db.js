@@ -54,6 +54,34 @@ function debtValidDate(value) {
         date.getDate() === day;
 }
 
+function debtFirstDateOnDueDay(startDate, dueDay) {
+    const dayOfMonth = Number(dueDay);
+    if (!debtValidDate(startDate) ||
+        !Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
+        return startDate;
+    }
+    const [year, month, startDay] = startDate.split('-').map(Number);
+    const start = new Date(year, month - 1, startDay);
+    const dateForMonth = (monthStart, targetDay) => {
+        const lastDay = new Date(
+            monthStart.getFullYear(),
+            monthStart.getMonth() + 1,
+            0
+        ).getDate();
+        return new Date(
+            monthStart.getFullYear(),
+            monthStart.getMonth(),
+            Math.min(targetDay, lastDay)
+        );
+    };
+    let result = dateForMonth(new Date(year, month - 1, 1), dayOfMonth);
+    if (result < start) {
+        const nextMonth = new Date(year, month, 1);
+        result = dateForMonth(nextMonth, dayOfMonth);
+    }
+    return `${result.getFullYear()}-${String(result.getMonth() + 1).padStart(2, '0')}-${String(result.getDate()).padStart(2, '0')}`;
+}
+
 function debtCreateUuid() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -130,10 +158,18 @@ function debtBackfillRecord(debt, accounts = []) {
     const existingStartDate = typeof debt.startDate === 'string' && debtValidDate(debt.startDate)
         ? debt.startDate
         : null;
-    const existingFirstPaymentDate = typeof debt.firstPaymentDate === 'string' && debtValidDate(debt.firstPaymentDate)
+    // const existingFirstPaymentDate = typeof debt.firstPaymentDate === 'string' && debtValidDate(debt.firstPaymentDate)
+    //     ? debt.firstPaymentDate
+    //     : existingStartDate;
+    const existingFirstPaymentDate = typeof debt.firstPaymentDate === 'string' &&
+        debtValidDate(debt.firstPaymentDate)
         ? debt.firstPaymentDate
-        : existingStartDate;
-    const firstPaymentDate = existingFirstPaymentDate || new Date().toISOString().slice(0, 10);
+        : existingStartDate
+            ? debtFirstDateOnDueDay(existingStartDate, debt.dueDay)
+            : null;
+    const today = new Date();
+    const firstPaymentDate = existingFirstPaymentDate ||
+        `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
     let accountId = null;
     if (debt.accountId !== undefined && debt.accountId !== null) {

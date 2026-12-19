@@ -6,7 +6,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Floosy</title>
   <link rel="icon" type="image/png" href="images/favicon.png" />
-  <link rel="stylesheet" href="css/style.css?v=44" />
+  <!-- <link rel="stylesheet" href="css/style.css?v=44" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=45" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=46" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=47" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=48" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=49" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=50" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=51" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=52" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=53" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=54" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=55" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=56" /> -->
+  <!-- <link rel="stylesheet" href="css/style.css?v=57" /> -->
+  <link rel="stylesheet" href="css/style.css?v=63" />
   <!-- <script src="https://cdn.jsdelivr.net/npm/chart.js"></script> -->
   <script src="vendor/chart.js"></script>
   <!-- <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" /> -->
@@ -53,6 +67,11 @@
             <span>More</span>
           </button>
           <div class="nav-more-menu" id="nav-more-menu" role="menu" hidden>
+            <button type="button" data-tab="debts" role="menuitem">
+              <i class="fas fa-credit-card"></i>
+              <span>Debts</span>
+              <span class="nav-more-beta">Beta</span>
+            </button>
             <button type="button" data-tab="analytics" role="menuitem">
               <i class="fas fa-chart-line"></i>
               <span>Analytics</span>
@@ -60,10 +79,6 @@
             <button type="button" data-tab="settings" role="menuitem">
               <i class="fas fa-cog"></i>
               <span>Settings</span>
-            </button>
-            <button type="button" data-tab="debts" role="menuitem">
-              <i class="fas fa-credit-card"></i>
-              <span>Debts</span>
             </button>
           </div>
         </li>
@@ -369,7 +384,7 @@
             <div>
               <p class="planner-eyebrow">YOUR MONTH, AT A GLANCE</p>
               <h2>Cash-flow planner</h2>
-              <p class="planner-intro">Plan expected income and fixed expenses separately from your recorded transactions.</p>
+              <p class="planner-intro">Plan income, spending, and savings separately from recorded transactions. Debt payments appear automatically.</p>
             </div>
             <label class="planner-month-picker">
               <span>Planning month</span>
@@ -396,7 +411,6 @@
           <div class="modal planner-event-modal" id="planner-event-modal" aria-hidden="true">
             <div class="modal-content">
               <div class="planner-event-form-heading">
-                <i class="fas fa-calendar-alt planner-event-title-icon" aria-hidden="true"></i>
                 <h2 id="planner-event-form-title">New planned event</h2>
                 <button class="btn-icon" type="button" id="planner-event-close" aria-label="Close event form">
                   <i class="fas fa-times"></i>
@@ -405,27 +419,55 @@
               <form id="planner-event-form" class="planner-form planner-event-form" aria-labelledby="planner-event-form-title">
                 <div class="record-form-body">
                   <input type="hidden" name="id" />
+                  <div class="entry-kind-switch planner-entry-kind-switch" role="group" aria-label="Planned entry type">
+                    <button type="button" class="entry-kind-option active" data-entry-mode="transaction" aria-pressed="true">Transaction</button>
+                    <button type="button" class="entry-kind-option" data-entry-mode="savings" aria-pressed="false">Savings</button>
+                  </div>
+                  <input type="hidden" name="entryMode" value="transaction" />
                   <div class="planner-form-grid">
+                    <label class="form-group planner-event-savings-field" hidden>
+                      <span>Savings account</span>
+                      <select name="savingsAccountId">
+                        <option value="">Select savings account</option>
+                      </select>
+                    </label>
+                    <label class="form-group planner-event-income-source-field" hidden>
+                      <span>Source</span>
+                      <select name="incomeSource">
+                        <option value="current" selected>Main balance</option>
+                        <option value="external">Outside source</option>
+                      </select>
+                    </label>
                     <label class="form-group">
-                      <span>Event name <small>(optional)</small></span>
+                      <span>Item</span>
                       <input name="title" type="text" maxlength="80" placeholder="e.g. Rent, Paycheck" />
-                    </label>
-                    <label class="form-group">
-                      <span>Type</span>
-                      <select name="type" required>
-                        <option value="income" selected>Income</option>
-                        <option value="expense">Expense</option>
-                      </select>
-                    </label>
-                    <label class="form-group">
-                      <span>Category</span>
-                      <select name="category" required>
-                        <option value="">Select category</option>
-                      </select>
                     </label>
                     <label class="form-group">
                       <span>Amount ($)</span>
                       <input name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00" />
+                    </label>
+                    <label class="form-group">
+                      <span>Transaction type</span>
+                      <select name="type" required>
+                        <option value="spending" selected>Spending</option>
+                        <option value="income">Income</option>
+                      </select>
+                      <small class="entry-type-hint planner-event-type-hint" id="planner-event-type-hint" hidden>
+                        Savings mode: Income means a deposit to this account (not new income); Spending means a
+                        withdrawal. A Main balance deposit is a transfer.
+                      </small>
+                    </label>
+                    <label class="form-group">
+                      <span>Recorded by</span>
+                      <select name="person">
+                        <option value="">Select Person (Optional)</option>
+                      </select>
+                    </label>
+                    <label class="form-group">
+                      <span>Category</span>
+                      <select name="category">
+                        <option value="">Uncategorized</option>
+                      </select>
                     </label>
                     <label class="form-group">
                       <span>Repeats</span>
@@ -435,10 +477,15 @@
                         <option value="weekly">Weekly</option>
                       </select>
                     </label>
-                    <label class="form-group">
+                    <label class="form-group planner-monthly-day-field" hidden>
+                      <span>Day of month</span>
+                      <input name="monthlyDay" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="1-31" />
+                      <small class="planner-field-hint">Repeats on this day each month.</small>
+                    </label>
+                    <label class="form-group planner-start-date-field">
                       <span class="planner-date-label">First date</span>
                       <input name="startDate" type="date" required />
-                      <small class="planner-field-hint">Weekly events repeat on this weekday. Monthly events use this day (or the month's last day if shorter).</small>
+                      <small class="planner-field-hint">Weekly events repeat on this weekday.</small>
                     </label>
                     <label class="form-group planner-end-date-field">
                       <span>End date <small>(optional)</small></span>
@@ -870,43 +917,42 @@
           </div>
 
           <div class="management-row">
-            <div class="card">
-              <h3>Category Management</h3>
-              <div class="add-category-form-container">
-                <div class="form-group">
-                  <label>New Category Name</label>
-                  <input type="text" id="new-category-name" placeholder="e.g. Health, Gift..." />
+            <div class="card category-management-card">
+              <div class="card-header category-management-header">
+                <div>
+                  <h3>Category Management</h3>
+                  <p>Organize your income and spending categories.</p>
                 </div>
-                <div class="form-row">
-                  <div class="form-group">
-                    <label>Type</label>
-                    <select id="new-category-type">
-                      <option value="spending">Spending</option>
-                      <option value="income">Income</option>
-                    </select>
+                <button class="btn btn-primary" id="add-category-btn" type="button">
+                  <i class="fas fa-plus" aria-hidden="true"></i> Add Category
+                </button>
+              </div>
+              <div class="category-outlook">
+                <div class="category-outlook-heading">
+                  <div>
+                    <h4>Category outlook</h4>
+                    <p>A quick overview of your categories</p>
                   </div>
-                  <div class="form-group">
-                    <label>Color</label>
-                    <input type="color" id="new-category-color" value="#355872" style="width: 100%; height: 42px; padding: 0.25rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); cursor: pointer;" />
+                </div>
+                <div class="category-outlook-stats">
+                  <div class="category-outlook-stat category-outlook-stat--income">
+                    <span class="category-outlook-stat-icon"><i class="fas fa-arrow-trend-up" aria-hidden="true"></i></span>
+                    <span class="category-outlook-stat-label">Income categories</span>
+                    <strong id="income-category-count">0</strong>
                   </div>
-                  <div class="form-group">
-                    <label for="new-category-icon">Icon</label>
-                    <select id="new-category-icon"></select>
-                    <span class="category-icon-preview" id="new-category-icon-preview" aria-hidden="true"></span>
-                  </div>
-                  <div class="form-group" style="display: flex; align-items: flex-end">
-                    <button class="btn btn-primary" id="add-category-btn" style="width: 100%">
-                      Add Category
-                    </button>
+                  <div class="category-outlook-stat category-outlook-stat--spending">
+                    <span class="category-outlook-stat-icon"><i class="fas fa-arrow-trend-down" aria-hidden="true"></i></span>
+                    <span class="category-outlook-stat-label">Spending categories</span>
+                    <strong id="spending-category-count">0</strong>
                   </div>
                 </div>
               </div>
               <div class="category-management-group">
-                <h4>Income Categories</h4>
+                <h4><span>Income Categories</span><span class="category-group-count" id="income-category-group-count">0</span></h4>
                 <div class="category-list" id="income-category-list"></div>
               </div>
               <div class="category-management-group">
-                <h4>Spending Categories</h4>
+                <h4><span>Spending Categories</span><span class="category-group-count" id="spending-category-group-count">0</span></h4>
                 <div class="category-list" id="spending-category-list"></div>
               </div>
               <button class="btn btn-outline" id="show-more-categories"
@@ -1146,7 +1192,14 @@
       </section>
 
       <section id="debts" class="tab-content">
+        <!--
+        <button class="btn btn-primary fab" id="debts-add-btn" title="Add debt">
+          <i class="fas fa-plus"></i>
+          <span class="fab-label">Add debt</span>
+        </button>
+        -->
         <div class="debts-page">
+          <!--
           <div class="debts-toolbar">
             <button class="btn btn-primary" type="button" id="debts-add-btn">
               <i class="fas fa-plus"></i> Add debt
@@ -1171,6 +1224,373 @@
                 <span>Estimated debt-free</span>
                 <strong id="debts-summary-date">n/a</strong>
               </div>
+            </div>
+          </div>
+          -->
+            <!--
+            <div class="card budget-outlook debts-outlook" aria-label="Debt summary">
+              <div class="budget-outlook-kpis debts-outlook-kpis">
+                <div class="budget-outlook-kpi debts-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-wallet"></i></span>
+                  <span class="budget-outlook-kpi-label">Total remaining</span>
+                  <strong id="debts-summary-remaining" data-privacy-value>$0</strong>
+                </div>
+                <div class="budget-outlook-kpi debts-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-calendar-check"></i></span>
+                  <span class="budget-outlook-kpi-label">Monthly payments</span>
+                  <strong id="debts-summary-monthly" data-privacy-value>$0</strong>
+                </div>
+                <div class="budget-outlook-kpi debts-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-list"></i></span>
+                  <span class="budget-outlook-kpi-label">Active debts</span>
+                  <strong id="debts-summary-count">0</strong>
+                </div>
+                <div class="budget-outlook-kpi debts-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-flag-checkered"></i></span>
+                  <span class="budget-outlook-kpi-label">Estimated debt-free</span>
+                  <strong id="debts-summary-date">n/a</strong>
+                </div>
+              </div>
+            </div>
+            -->
+            <div class="card budget-outlook debts-outlook" aria-label="Debt summary">
+              <div class="debts-outlook-header">
+                <h3>Debt outlook</h3>
+                <button
+                  type="button"
+                  class="debts-outlook-info-trigger"
+                  id="debts-outlook-info-trigger"
+                  aria-label="How the Debts tab works"
+                  aria-expanded="false"
+                  aria-controls="debts-outlook-help">
+                  <i class="fas fa-info-circle" aria-hidden="true"></i>
+                </button>
+                <div class="debts-outlook-help" id="debts-outlook-help" role="dialog" aria-labelledby="debts-outlook-help-title" hidden>
+                  <div class="debts-outlook-help-header">
+                    <h4 id="debts-outlook-help-title">How the Debts tab works</h4>
+                    <button type="button" class="debts-outlook-help-close" aria-label="Close debt help">
+                      <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <!--
+                  <p>Track installment plans and subscriptions, including what remains and when payments are due.</p>
+                  <ul>
+                    <li>Add a debt and enter its payment amount and schedule. Interest and account details are optional.</li>
+                    <li>The outlook summarizes remaining balances and monthly payments. The debt-free date is an estimate based on your saved schedules.</li>
+                    <li>After you pay, choose <strong>Record payment</strong> to update the balance and payment history.</li>
+                  </ul>
+                  <div class="debts-outlook-help-example">
+                    <strong>Example</strong>
+                    <p>A $12,000 balance paid at $1,000 per month takes about 12 payments, before interest or fees.</p>
+                    <div class="debts-guide-preview" aria-hidden="true">
+                      <div class="debts-guide-preview-outlook">
+                        <div>
+                          <span>Total remaining</span>
+                          <strong>$12,000</strong>
+                        </div>
+                        <div>
+                          <span>Monthly</span>
+                          <strong>$1,000</strong>
+                        </div>
+                      </div>
+                      <div class="debts-guide-preview-card">
+                        <div class="debts-guide-preview-heading">
+                          <strong>Phone</strong>
+                          <span>Installment</span>
+                        </div>
+                        <div class="debts-guide-preview-values">
+                          <div>
+                            <span>Remaining</span>
+                            <strong>$12,000</strong>
+                          </div>
+                          <div>
+                            <span>Installment</span>
+                            <strong>$1,000 / month</strong>
+                          </div>
+                        </div>
+                        -->
+                        <!--
+                        <ol class="debts-guide-steps" aria-label="Debt tracking steps">
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">1</span>
+                              <div>
+                                <h5>Add a debt</h5>
+                                <p>Tap Add debt and choose Installment or Subscription to get started.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-add-demo">
+                                <i class="fas fa-plus"></i>
+                                <span>Add debt</span>
+                              </div>
+                            </div>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">2</span>
+                              <div>
+                                <h5>Enter the plan</h5>
+                                <p>Add a purpose, amount, and payment dates. For an installment, enter either the number of months or the end date; optional interest and account details make the plan more complete.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-form-mode">
+                                <span class="active">Installment</span>
+                                <span>Subscription</span>
+                              </div>
+                              <div class="debts-guide-form-fields">
+                                <div><span>Purpose</span><strong>Phone</strong></div>
+                                <div><span>Total price</span><strong>$12,000</strong></div>
+                                <div><span>Installment amount</span><strong>$1,000 / month</strong></div>
+                                <div><span>Number of months</span><strong>12</strong></div>
+                              </div>
+                            </div>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">3</span>
+                              <div>
+                                <h5>Follow your outlook</h5>
+                                <p>The outlook totals what remains and your monthly payments. Each debt card shows progress and the next due date. The debt-free date is an estimate based on the schedules you entered.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-kpis">
+                                <div><span>Total remaining</span><strong>$12,000</strong></div>
+                                <div><span>Monthly</span><strong>$1,000</strong></div>
+                              </div>
+                              <div class="debts-guide-debt-card">
+                                <div class="debts-guide-debt-heading">
+                                  <strong>Phone</strong>
+                                  <span>Installment</span>
+                                </div>
+                                <div class="debts-guide-progress"><span></span></div>
+                                <div class="debts-guide-debt-values">
+                                  <div><span>Remaining</span><strong>$12,000</strong></div>
+                                  <div><span>Next due</span><strong>Jan 7</strong></div>
+                                </div>
+                              </div>
+                            </div>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">4</span>
+                              <div>
+                                <h5>Record a payment</h5>
+                                <p>Open the debt and tap Record payment. Enter the date and amount, then choose whether to log it with your records. The balance and payment history update afterward.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-payment-demo">
+                                <strong>Record payment</strong>
+                                <div class="debts-guide-payment-fields">
+                                  <span>Payment date <b>Jan 7</b></span>
+                                  <span>Amount <b>$1,000</b></span>
+                                </div>
+                                <div class="debts-guide-payment-actions">
+                                  <span>Mark paid + log it</span>
+                                  <span>Just mark as paid</span>
+                                </div>
+                              </div>
+                              <div class="debts-guide-history-demo">
+                                <span>Payment history</span>
+                                <div><span>Jan 7</span><strong>$1,000</strong></div>
+                                <small>Remaining: $11,000</small>
+                              </div>
+                            </div>
+                          </li>
+                        </ol>
+                        -->
+                      <!--
+                      </div>
+                    </div>
+                  </div>
+                      -->
+                        <ol class="debts-guide-steps" aria-label="Debt tracking guide">
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">1</span>
+                              <div>
+                                <h5>Start with Add debt</h5>
+                                <p>Choose the kind first. An installment has a payoff schedule. A subscription is a recurring bill, so term, end date, down payment, and total price fields are hidden.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-kind-preview">
+                                <span class="debts-guide-kind-active">Installment</span>
+                                <span>Subscription</span>
+                              </div>
+                              <div class="debts-guide-add-demo">
+                                <i class="fas fa-plus"></i>
+                                <span>Add debt</span>
+                              </div>
+                            </div>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">2</span>
+                              <div>
+                                <h5>Fill in the plan</h5>
+                                <p>These details name the debt and define how often it is paid. For an installment, enter either months or an end date; the other is calculated.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual debts-guide-form-preview" aria-hidden="true">
+                              <div class="debts-guide-form-fields">
+                                <div><span>Provider</span><strong>No provider</strong></div>
+                                <div><span>Purpose</span><strong>Phone</strong></div>
+                                <div><span>Installment amount</span><strong>$1,000</strong></div>
+                                <div><span>Number of months</span><strong>12</strong></div>
+                                <div><span>End date</span><strong>Calculated</strong></div>
+                                <div><span>Pay every (months)</span><strong>1</strong></div>
+                                <div><span>First payment date</span><strong>Jan 7, 2026</strong></div>
+                              </div>
+                            </div>
+                            <ul class="debts-guide-field-list">
+                              <li><strong>Provider:</strong> Optional lender or company. Choose No provider, or select Other to type a name.</li>
+                              <li><strong>Purpose:</strong> Required name shown on the debt card, such as Phone or Car.</li>
+                              <li><strong>Installment amount:</strong> The amount due each payment cycle. It changes to Subscription amount for subscriptions.</li>
+                              <li><strong>Number of months / End date:</strong> Set the payoff term either way; fill one and the other is calculated. For installments, the number of months must be a positive whole multiple of the payment interval.</li>
+                              <li><strong>Pay every (months):</strong> Months between payments: 1 means monthly, 3 means every three months.</li>
+                              <li><strong>First payment date:</strong> The date the first scheduled payment is due; later dates follow the interval.</li>
+                            </ul>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">3</span>
+                              <div>
+                                <h5>Set cost, interest, and tracking</h5>
+                                <p>These options describe the amount financed and how to categorize or remind yourself about payments.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-options-preview">
+                                <div><span>Down payment</span><strong>$0</strong></div>
+                                <div><span>Total price</span><strong>$12,000</strong></div>
+                                <div><span>Category</span><strong>Debt Repayment</strong></div>
+                                <div><span>Do you still owe the rest?</span><strong>Loan</strong></div>
+                                <div><span>Interest type</span><strong>Reducing</strong></div>
+                                <div><span>Annual interest rate</span><strong>18%</strong></div>
+                                <div><span>Payment account</span><strong>No account</strong></div>
+                              </div>
+                              <div class="debts-guide-interest-preview">
+                                <div><strong>None</strong><span>No interest</span></div>
+                                <div><strong>Flat</strong><span>Fixed payment</span></div>
+                                <div class="debts-guide-interest-selected"><strong>Reducing</strong><span>Balance-based</span></div>
+                              </div>
+                              <div class="debts-guide-reminder-preview">
+                                <span class="debts-guide-reminder-track" aria-hidden="true"></span>
+                                <span>Remind me before each payment</span>
+                                <div class="debts-guide-reminder-days">
+                                  <span>1 day</span>
+                                  <span>2 days</span>
+                                  <span class="debts-guide-reminder-selected">3 days</span>
+                                  <span>7 days</span>
+                                </div>
+                              </div>
+                            </div>
+                            <ul class="debts-guide-field-list">
+                              <li><strong>Down payment:</strong> Money paid upfront, before the scheduled installments. Leave blank if there was none.</li>
+                              <li><strong>Total price:</strong> Full purchase price before the down payment. It is optional in general, but required for an installment with Reducing interest.</li>
+                              <li><strong>Category:</strong> Classifies the expense when a payment is logged; Debt Repayment is the default.</li>
+                              <li><strong>Do you still owe the rest?</strong> Choose Loan, Credit card, or Pay as I go to describe the arrangement.</li>
+                              <li><strong>Interest type:</strong> None adds no interest. Flat keeps the installment fixed; the app does not collect a separate flat rate or add a separate interest calculation. Reducing calculates interest on the remaining balance, so its interest portion can decrease as you pay.</li>
+                              <li><strong>Annual interest rate:</strong> Yearly percentage used only for Reducing interest. For example, 18 means 18% per year; the app applies it by payment period.</li>
+                              <li><strong>Payment account:</strong> Account associated with a payment when it is logged. No account leaves it unlinked.</li>
+                              <li><strong>Reminder:</strong> Turn it on to get an in-app reminder, then choose 1, 2, 3, or 7 days before payment.</li>
+                            </ul>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">4</span>
+                              <div>
+                                <h5>Read the outlook and debt card</h5>
+                                <p>The outlook combines your debts. Each card shows that debt's remaining balance, payment amount, progress, and next due date. The debt-free date is an estimate based on the saved schedule.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-kpis">
+                                <div><span>Total remaining</span><strong>$12,000</strong></div>
+                                <div><span>Monthly</span><strong>$1,000</strong></div>
+                              </div>
+                              <div class="debts-guide-debt-card">
+                                <div class="debts-guide-debt-heading">
+                                  <strong>Phone</strong>
+                                  <div class="debts-guide-card-tags">
+                                    <span>Installment</span>
+                                    <span>No interest</span>
+                                  </div>
+                                </div>
+                                <div class="debts-guide-progress"><span></span></div>
+                                <div class="debts-guide-debt-values">
+                                  <div><span>Remaining</span><strong>$12,000</strong></div>
+                                  <div><span>Next due</span><strong>Jan 7</strong></div>
+                                  <div><span>Payments</span><strong>0 of 12</strong></div>
+                                  <div><span>Account</span><strong>—</strong></div>
+                                </div>
+                              </div>
+                            </div>
+                          </li>
+                          <li class="debts-guide-step">
+                            <div class="debts-guide-step-copy">
+                              <span class="debts-guide-step-number">5</span>
+                              <div>
+                                <h5>Record each payment</h5>
+                                <p>Open the debt, tap Record payment, and enter the actual payment date and amount. Mark paid + log it also adds an expense to your records; Just mark as paid updates the debt without adding a separate expense.</p>
+                              </div>
+                            </div>
+                            <div class="debts-guide-step-visual" aria-hidden="true">
+                              <div class="debts-guide-payment-demo">
+                                <strong>Record payment</strong>
+                                <div class="debts-guide-payment-fields">
+                                  <span>Payment date <b>Jan 7</b></span>
+                                  <span>Amount <b>$1,000</b></span>
+                                </div>
+                                <div class="debts-guide-payment-actions">
+                                  <span>Mark paid + log it</span>
+                                  <span>Just mark as paid</span>
+                                </div>
+                              </div>
+                              <div class="debts-guide-history-demo">
+                                <span>Payment history</span>
+                                <div><span>Jan 7</span><strong>$1,000</strong></div>
+                                <small>Remaining: $11,000</small>
+                              </div>
+                            </div>
+                          </li>
+                        </ol>
+                </div>
+              </div>
+              <div class="debts-kpi-hero budget-outlook-kpi">
+                <div class="debts-kpi-heading">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-wallet"></i></span>
+                  <span class="budget-outlook-kpi-label">Total remaining</span>
+                </div>
+                <strong id="debts-summary-remaining" data-privacy-value>$0</strong>
+              </div>
+              <div class="debts-kpi-stats">
+                <div class="debts-kpi-stat debts-kpi-stat--monthly budget-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-calendar-check"></i></span>
+                  <span class="debts-kpi-stat-label budget-outlook-kpi-label">Monthly</span>
+                  <strong id="debts-summary-monthly" data-privacy-value>$0</strong>
+                </div>
+                <div class="debts-kpi-stat debts-kpi-stat--active budget-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-list"></i></span>
+                  <span class="debts-kpi-stat-label budget-outlook-kpi-label">Active</span>
+                  <strong id="debts-summary-count">0</strong>
+                </div>
+                <div class="debts-kpi-stat debts-kpi-stat--debt-free budget-outlook-kpi">
+                  <span class="budget-outlook-kpi-icon"><i class="fas fa-flag-checkered"></i></span>
+                  <span class="debts-kpi-stat-label budget-outlook-kpi-label">Debt-free by</span>
+                  <strong id="debts-summary-date">n/a</strong>
+                  <!-- <small class="debt-summary-estimate">(estimate)</small> -->
+                  <!-- <small class="debt-summary-estimate">(estimate)</small> -->
+                </div>
+              </div>
+              <button class="btn btn-primary debts-outlook-add" id="debts-add-btn" type="button" title="Add debt">
+                <i class="fas fa-plus" aria-hidden="true"></i>
+                <span>Add debt</span>
+              </button>
             </div>
           </div>
 
@@ -1268,12 +1688,56 @@
       </div>
     </div>
 
+    <div class="modal planned-confirm-modal" id="planned-confirm-modal" aria-hidden="true">
+      <div class="modal-content">
+        <div class="planner-event-form-heading">
+          <h2 id="planned-confirm-title">Confirm planned transaction</h2>
+          <button class="btn-icon" type="button" id="planned-confirm-close" aria-label="Close confirmation">
+            <i class="fas fa-times" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div id="planned-confirm-details" class="planned-confirm-details"></div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" id="planned-confirm-cancel">Cancel</button>
+          <button class="btn btn-primary" type="button" id="planned-confirm-submit">Confirm</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal for Add/Edit Record -->
     <div id="record-modal" class="modal">
       <div class="modal-content">
         <h2 id="modal-title">Add Transaction</h2>
         <form id="record-form">
           <div class="record-form-body">
+            <div class="entry-kind-switch record-entry-kind-switch" role="group" aria-label="Transaction entry mode">
+              <button type="button" class="entry-kind-option active" data-record-entry-mode="transaction" aria-pressed="true">Transaction</button>
+              <button type="button" class="entry-kind-option" data-record-entry-mode="savings" aria-pressed="false">Savings</button>
+            </div>
+            <input type="hidden" id="record-entry-mode" value="transaction" />
+            <div class="form-group" id="record-savings-account-group" style="display: none;">
+              <label for="record-savings-account">Savings account</label>
+              <select id="record-savings-account">
+                <option value="">Select savings account</option>
+                <!-- Options will be loaded dynamically -->
+              </select>
+            </div>
+            <div class="form-group" id="savings-source-group" style="display: none;">
+              <label>Source</label>
+              <select id="record-savings-source">
+                <option value="current">Main balance</option>
+                <option value="external">Outside source</option>
+              </select>
+            </div>
+            <div class="form-group" id="savings-beneficiary-group" style="display: none;">
+              <label>Savings Account Owner (Beneficiary)</label>
+              <select id="record-savings-beneficiary" disabled>
+                <option value="">No owner assigned to this account</option>
+                <!-- Options will be loaded dynamically -->
+              </select>
+              <small style="color: var(--text-muted); font-size: 0.75rem;">This is the person this savings account
+                belongs to</small>
+            </div>
             <input type="hidden" id="record-id" />
             <div class="form-group" id="item-field-container">
               <label>Item/Description</label>
@@ -1282,6 +1746,20 @@
             <div class="form-group">
               <label>Amount</label>
               <input type="number" id="record-amount" step="0.01" required placeholder="0.00" />
+            </div>
+            <div class="form-group">
+              <label>Transaction Type</label>
+              <select id="record-type" required>
+                <option value="spending">Spending</option>
+                <option value="income">Income</option>
+                <option value="account_receivable">Account Receivable</option>
+                <option value="account_payable">Account Payable</option>
+                <option value="provisional">Provisional</option>
+              </select>
+              <small class="entry-type-hint" id="record-type-hint" hidden>
+                Savings mode: Income means a deposit to this account (not new income); Spending means a withdrawal.
+                A Main balance deposit is a transfer.
+              </small>
             </div>
             <div class="form-group">
               <label>Recorded By (Person who made this transaction)</label>
@@ -1296,45 +1774,12 @@
                 <!-- Options will be loaded dynamically -->
               </select>
             </div>
-            <div class="form-group">
-              <label>Transaction Type</label>
-              <select id="record-type" required>
-                <option value="spending">Spending</option>
-                <option value="income">Income</option>
-                <option value="account_receivable">Account Receivable</option>
-                <option value="account_payable">Account Payable</option>
-                <option value="provisional">Provisional</option>
-              </select>
-            </div>
-            <div class="form-group">
+            <div class="form-group" id="record-format-type-group">
               <label>Record Type</label>
               <select id="record-format-type" required>
                 <option value="single">Single Transaction</option>
                 <option value="combined">Combined Transactions</option>
               </select>
-            </div>
-            <div class="form-group">
-              <label>Savings Account (Optional)</label>
-              <select id="record-savings-account">
-                <option value="">No Savings Account</option>
-                <!-- Options will be loaded dynamically -->
-              </select>
-            </div>
-            <div class="form-group" id="savings-source-group" style="display: none;">
-              <label>Income Source</label>
-              <select id="record-savings-source">
-                <option value="current">Current Balance</option>
-                <option value="external">External / Other Source</option>
-              </select>
-            </div>
-            <div class="form-group" id="savings-beneficiary-group" style="display: none;">
-              <label>Savings Account Owner (Beneficiary)</label>
-              <select id="record-savings-beneficiary" disabled>
-                <option value="">No owner assigned to this account</option>
-                <!-- Options will be loaded dynamically -->
-              </select>
-              <small style="color: var(--text-muted); font-size: 0.75rem;">This is the person this savings account
-                belongs to</small>
             </div>
             <div class="form-group">
               <label>Quantity (Optional)</label>
@@ -1421,6 +1866,50 @@
             Close
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Modal for Adding Category -->
+    <div id="category-add-modal" class="modal" aria-hidden="true">
+      <div class="modal-content category-add-modal-content" role="dialog" aria-modal="true" aria-labelledby="category-add-title">
+        <div class="category-add-modal-heading">
+          <h2 id="category-add-title">Add a category</h2>
+          <button type="button" class="btn-icon category-add-close" id="close-category-add-modal" aria-label="Close">
+            <i class="fas fa-times" aria-hidden="true"></i>
+          </button>
+        </div>
+        <form id="category-add-form">
+          <div class="category-add-form-body">
+            <div class="form-group">
+              <label for="new-category-name">Category name</label>
+              <input type="text" id="new-category-name" required maxlength="60" placeholder="e.g. Health, Gifts..." />
+            </div>
+            <div class="form-row category-add-form-row">
+              <div class="form-group">
+                <label for="new-category-type">Type</label>
+                <select id="new-category-type" required>
+                  <option value="spending">Spending</option>
+                  <option value="income">Income</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="new-category-color">Color</label>
+                <input type="color" id="new-category-color" value="#355872" />
+              </div>
+            </div>
+            <div class="form-group category-add-icon-group">
+              <label for="new-category-icon">Icon</label>
+              <div class="category-add-icon-field">
+                <select id="new-category-icon"></select>
+                <span class="category-icon-preview" id="new-category-icon-preview" aria-hidden="true"></span>
+              </div>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" id="cancel-category-add-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary">Confirm</button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -1559,6 +2048,10 @@
       <div class="modal-content">
         <h2 id="debts-modal-title">Add debt</h2>
         <form id="debts-form" class="debts-modal-form">
+          <div class="debts-kind-switch" role="group" aria-label="Debt kind">
+            <button type="button" class="debts-kind-option active" data-debt-kind="installment">Installment</button>
+            <button type="button" class="debts-kind-option" data-debt-kind="subscription">Subscription</button>
+          </div>
           <div class="debts-new-form-body">
             <div class="form-row debts-form-row">
               <div class="form-group">
@@ -1588,7 +2081,8 @@
             </div>
             <div class="form-group">
               <label for="debts-name">Purpose</label>
-              <input id="debts-purpose" type="text" maxlength="100" required placeholder="What is this installment or bill for?" />
+              <!-- <input id="debts-purpose" type="text" maxlength="100" required placeholder="What is this installment or bill for?" /> -->
+              <input id="debts-purpose" type="text" maxlength="100" required placeholder="e.g. iPhone 16, fridge, car" />
               <div class="debts-purpose-chips" aria-label="Quick pick purpose">
                 <button type="button" class="debts-chip" data-debt-purpose="Phone">Phone</button>
                 <button type="button" class="debts-chip" data-debt-purpose="Car">Car</button>
@@ -1603,18 +2097,23 @@
             <div class="form-row debts-form-row">
               <div class="form-group">
                 <label for="debts-installment-amount">Installment amount</label>
-                <input id="debts-installment-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required />
+                <!-- <input id="debts-installment-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required /> -->
+                <input id="debts-installment-amount" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="e.g. 1500" />
               </div>
               <div class="form-group">
-                <label for="debts-frequency-months">Frequency (months)</label>
-                <input id="debts-frequency-months" type="number" min="1" step="1" inputmode="numeric" value="1" required />
+                <!-- <label for="debts-frequency-months">Frequency (months)</label> -->
+                <label for="debts-frequency-months">Pay every (months)</label>
+                <!-- <input id="debts-frequency-months" type="number" min="1" step="1" inputmode="numeric" value="1" required /> -->
+                <input id="debts-frequency-months" type="number" min="1" step="1" inputmode="numeric" required placeholder="e.g. 1" />
               </div>
             </div>
             <div class="debts-installment-only">
               <div class="form-row debts-form-row">
                 <div class="form-group">
-                  <label for="debts-term-months">Duration (months)</label>
-                  <input id="debts-term-months" type="number" min="1" step="1" inputmode="numeric" />
+                  <!-- <label for="debts-term-months">Duration (months)</label> -->
+                  <label for="debts-term-months">Number of months</label>
+                  <!-- <input id="debts-term-months" type="number" min="1" step="1" inputmode="numeric" /> -->
+                  <input id="debts-term-months" type="number" min="1" step="1" inputmode="numeric" placeholder="e.g. 12" />
                 </div>
                 <div class="form-group">
                   <label for="debts-end-date">End date</label>
@@ -1624,11 +2123,13 @@
               <div class="form-row debts-form-row">
                 <div class="form-group">
                   <label for="debts-down-payment">Down payment (optional)</label>
-                  <input id="debts-down-payment" type="number" min="0" step="0.01" inputmode="decimal" value="0" />
+                  <!-- <input id="debts-down-payment" type="number" min="0" step="0.01" inputmode="decimal" value="0" /> -->
+                  <input id="debts-down-payment" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 5000 (optional)" />
                 </div>
                 <div class="form-group">
                   <label for="debts-total-price">Total price (optional)</label>
-                  <input id="debts-total-price" type="number" min="0.01" step="0.01" inputmode="decimal" />
+                  <!-- <input id="debts-total-price" type="number" min="0.01" step="0.01" inputmode="decimal" /> -->
+                  <input id="debts-total-price" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="e.g. 30000 (optional)" />
                 </div>
               </div>
             </div>
@@ -1653,6 +2154,21 @@
                   <option value="pay_as_you_go">Pay as I go</option>
                 </select>
               </div>
+              <div class="form-group debts-new-interest-group">
+                <label for="debts-interest-type-new">Interest type</label>
+                <select id="debts-interest-type-new" required>
+                  <option value="none">None</option>
+                  <option value="flat">Flat</option>
+                  <option value="reducing">Reducing</option>
+                </select>
+              </div>
+              <div class="form-group debts-new-rate-group" id="debts-rate-group-new" hidden>
+                <label for="debts-rate-new">Annual interest rate (%)</label>
+                <!-- <input id="debts-rate-new" type="number" min="0" step="0.01" inputmode="decimal" value="0" /> -->
+                <input id="debts-rate-new" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 18" />
+              </div>
+            </div>
+            <div class="form-row debts-form-row">
               <div class="form-group">
                 <label for="debts-account">Payment account</label>
                 <select id="debts-account">
@@ -1662,10 +2178,14 @@
             </div>
             <div class="form-row debts-form-row">
               <div class="form-group">
-                <label class="checkbox-label">
-                  <input id="debts-reminder-enabled" type="checkbox" />
-                  <span>Enable reminder</span>
+                <!-- <label class="checkbox-label"> -->
+                <label class="checkbox-label debts-reminder-toggle">
+                  <!-- <input id="debts-reminder-enabled" type="checkbox" /> -->
+                  <input id="debts-reminder-enabled" type="checkbox" role="switch" aria-checked="false" />
+                  <!-- <span>Enable reminder</span> -->
+                  <span>Remind me before each payment</span>
                 </label>
+                <small class="debts-reminder-helper">You'll see a reminder in the app when a payment is due within the days you choose.</small>
                 <div id="debts-reminder-days" class="debts-reminder-chips">
                   <button type="button" class="debts-chip" data-reminder-days="1">1 day</button>
                   <button type="button" class="debts-chip" data-reminder-days="2">2 days</button>
@@ -1772,13 +2292,25 @@
       </div>
     </div>
 
+    <div id="debts-beta-notice-modal" class="modal" aria-hidden="true">
+      <div class="modal-content debts-beta-notice-content" role="dialog" aria-modal="true"
+        aria-labelledby="debts-beta-notice-title">
+        <span class="debts-beta-label"><i class="fas fa-flask" aria-hidden="true"></i> Beta</span>
+        <h2 id="debts-beta-notice-title">Debt management is in beta</h2>
+        <p>This section is still being tested. Some features may not work as expected.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" id="debts-beta-notice-ok">OK</button>
+        </div>
+      </div>
+    </div>
+
     <div id="debt-detail-modal" class="modal" aria-hidden="true">
       <div class="modal-content debt-detail-modal-content">
         <div class="debt-detail-header">
           <div>
             <p id="debt-detail-kind" class="debt-detail-kind">Installment</p>
             <h2 id="debt-detail-purpose">Debt</h2>
-            <p id="debt-detail-provider" class="debt-detail-provider">No provider</p>
+            <p id="debt-detail-provider" class="debt-detail-provider"></p>
           </div>
           <button type="button" class="btn-icon" id="debt-detail-close" aria-label="Close debt details">
             <i class="fas fa-times"></i>
@@ -1791,6 +2323,7 @@
     <div id="debt-payment-dialog" class="modal" aria-hidden="true">
       <div class="modal-content debt-payment-dialog-content">
         <h2>Record payment</h2>
+        <p id="debt-payment-installment-label" class="debt-payment-installment-label"></p>
         <div class="record-form-body">
           <input id="debt-payment-date" type="hidden" />
           <div class="form-row debts-form-row">
@@ -2142,12 +2675,30 @@
 
   <!-- <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script> -->
   <script type="text/javascript" src="vendor/toastify-js.js"></script>
-  <script src="js/db.js?v=5"></script>
-  <script src="js/monthly-calendar.js?v=3"></script>
-  <script src="js/app.js?v=38"></script>
-  <script src="js/planner.js?v=13"></script>
+  <!-- <script src="js/db.js?v=5"></script> -->
+  <script src="js/db.js?v=6"></script>
+  <!-- <script src="js/monthly-calendar.js?v=3"></script> -->
+  <script src="js/monthly-calendar.js?v=4"></script>
+  <!-- <script src="js/app.js?v=38"></script> -->
+  <script src="js/app.js?v=47"></script>
+  <!-- <script src="js/planner.js?v=13"></script> -->
+  <script src="js/planner.js?v=21"></script>
   <script src="js/monthly-summary.js?v=2"></script>
-  <script src="js/debts.js?v=4"></script>
+  <!-- <script src="js/debts.js?v=4"></script> -->
+  <!-- <script src="js/debts.js?v=5"></script> -->
+  <!-- <script src="js/debts.js?v=6"></script> -->
+  <!-- <script src="js/debts.js?v=7"></script> -->
+  <!-- <script src="js/debts.js?v=8"></script> -->
+  <!-- <script src="js/debts.js?v=9"></script> -->
+  <!-- <script src="js/debts.js?v=10"></script> -->
+  <!-- <script src="js/debts.js?v=11"></script> -->
+  <!-- <script src="js/debts.js?v=12"></script> -->
+  <!-- <script src="js/debts.js?v=13"></script> -->
+  <!-- <script src="js/debts.js?v=14"></script> -->
+  <!-- <script src="js/debts.js?v=15"></script> -->
+  <!-- <script src="js/debts.js?v=16"></script> -->
+  <!-- <script src="js/debts.js?v=17"></script> -->
+  <script src="js/debts.js?v=19"></script>
 
   <script>
   if ('serviceWorker' in navigator) {
