@@ -1937,6 +1937,68 @@ header.dashboard-header-hide {
   pointer-events: none;
 }
 
+.dashboard-decorations {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: #fff;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mobile-summary-hero > :not(.dashboard-decorations) {
+  position: relative;
+  z-index: 1;
+}
+
+.dashboard-decorations .fa-snowflake {
+  position: absolute;
+  color: #fff;
+  opacity: 0.1;
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(1) {
+  top: 9%;
+  left: 9%;
+  font-size: 1.8rem;
+  transform: rotate(12deg);
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(2) {
+  top: 18%;
+  right: 12%;
+  font-size: 1.2rem;
+  transform: rotate(-8deg);
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(3) {
+  top: 39%;
+  left: 4%;
+  font-size: 1.35rem;
+  transform: rotate(18deg);
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(4) {
+  top: 48%;
+  right: 5%;
+  font-size: 1.9rem;
+  transform: rotate(-14deg);
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(5) {
+  top: 69%;
+  left: 13%;
+  font-size: 1.1rem;
+  transform: rotate(-10deg);
+}
+
+.dashboard-decorations .fa-snowflake:nth-child(6) {
+  top: 82%;
+  right: 16%;
+  font-size: 1.5rem;
+  transform: rotate(9deg);
+}
+
 .hero-header {
   display: flex;
   justify-content: space-between;
@@ -6779,9 +6841,23 @@ tr:last-child td {
   }
 
   .upcoming-item {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     flex-wrap: nowrap;
     gap: 0.45rem;
     padding: 0.45rem 0.55rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-behavior: smooth;
+    scroll-padding-inline: 0.55rem;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .upcoming-item::-webkit-scrollbar {
+    display: none;
   }
 
   .upcoming-date {
@@ -6789,16 +6865,18 @@ tr:last-child td {
   }
 
   .upcoming-info {
-    display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 0.6rem;
+    flex: 0 0 calc(100% + 0.5rem);
     min-width: 0;
+    padding: 0 0.75rem 0 0.25rem;
+    scroll-snap-align: start;
   }
 
   .upcoming-title {
     display: block;
-    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     color: white;
@@ -6819,6 +6897,9 @@ tr:last-child td {
 
   .upcoming-amount {
     min-width: 0;
+    justify-self: end;
+    text-align: right;
+    white-space: nowrap;
     font-size: 0.8rem;
     color: white !important;
   }
@@ -6828,6 +6909,7 @@ tr:last-child td {
     flex: 0 0 auto;
     width: auto;
     gap: 0.25rem;
+    scroll-snap-align: end;
   }
 
   .upcoming-actions .btn {

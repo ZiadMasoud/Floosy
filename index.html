@@ -20,7 +20,7 @@
   <!-- <link rel="stylesheet" href="css/style.css?v=55" /> -->
   <!-- <link rel="stylesheet" href="css/style.css?v=56" /> -->
   <!-- <link rel="stylesheet" href="css/style.css?v=57" /> -->
-  <link rel="stylesheet" href="css/style.css?v=63" />
+  <link rel="stylesheet" href="css/style.css?v=69" />
   <!-- <script src="https://cdn.jsdelivr.net/npm/chart.js"></script> -->
   <script src="vendor/chart.js"></script>
   <!-- <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" /> -->
@@ -114,6 +114,14 @@
 
         <!-- Mobile Summary Hero (Visible only on mobile) -->
         <div class="mobile-summary-hero" id="mobile-hero">
+          <div class="dashboard-decorations" aria-hidden="true">
+            <i class="fas fa-snowflake"></i>
+            <i class="fas fa-snowflake"></i>
+            <i class="fas fa-snowflake"></i>
+            <i class="fas fa-snowflake"></i>
+            <i class="fas fa-snowflake"></i>
+            <i class="fas fa-snowflake"></i>
+          </div>
           <div class="hero-header">
             <div class="hero-header-left">
               <button id="hero-export-btn" class="hero-export-btn" title="Export data now">
@@ -868,6 +876,10 @@
                 <div class="budget-outlook-stat">
                   <span>Total spent</span>
                   <strong id="budget-outlook-spent">$0</strong>
+                </div>
+                <div class="budget-outlook-stat">
+                  <span>Debt payments due</span>
+                  <strong id="budget-debt-payments-due">$0</strong>
                 </div>
               </div>
             </div>
@@ -2680,7 +2692,7 @@
   <!-- <script src="js/monthly-calendar.js?v=3"></script> -->
   <script src="js/monthly-calendar.js?v=4"></script>
   <!-- <script src="js/app.js?v=38"></script> -->
-  <script src="js/app.js?v=47"></script>
+  <script src="js/app.js?v=49"></script>
   <!-- <script src="js/planner.js?v=13"></script> -->
   <script src="js/planner.js?v=21"></script>
   <script src="js/monthly-summary.js?v=2"></script>
