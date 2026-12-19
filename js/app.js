@@ -3103,8 +3103,8 @@ async function renderDashboard() {
     const currentMonth = filterMonthValue ? (parseInt(filterMonthValue) - 1) : now.getMonth();
     const currentYear = filterYearValue ? parseInt(filterYearValue) : now.getFullYear();
     
-    // Ensure carryover record exists for current month
-    await ensureCarryoverRecord(currentYear, currentMonth + 1);
+    // Ensure the current month's carry-in is processed even when viewing another period.
+    await ensureCarryoverRecord(now.getFullYear(), now.getMonth() + 1);
 
     const monthDisplay = document.getElementById('current-month-display');
     const heroMonthEl = document.getElementById('hero-month-display');
@@ -3232,22 +3232,25 @@ async function renderDashboard() {
     // Calculate the remaining balance for current month (what will be carried TO next month)
     const currentLiveRemainingBalance = await calculateCurrentMonthRemainingBalance(displayYear, displayMonth);
 
-    // Update the carry-over UI for the current month if in current period view
-    if (!filterYearValue && !filterMonthValue) {
-        let currentSettings = await getMonthlyBalanceSettings(displayYear, displayMonth);
-        
-        if (!currentSettings) {
-            const defaultCarryOver = localStorage.getItem('floosy_carry_over_default') === 'true';
-            await setMonthlyBalanceCarryOver(displayYear, displayMonth, defaultCarryOver, currentLiveRemainingBalance);
-            currentSettings = { carryOver: defaultCarryOver, remainingBalance: currentLiveRemainingBalance };
-        }
+    const actualYear = now.getFullYear();
+    const actualMonth = now.getMonth() + 1;
+    const currentMonthBalance = displayYear === actualYear && displayMonth === actualMonth
+        ? currentLiveRemainingBalance
+        : await calculateCurrentMonthRemainingBalance(actualYear, actualMonth);
+    let currentSettings = await getMonthlyBalanceSettings(actualYear, actualMonth);
 
-        updateCarryOverUI(currentSettings?.carryOver || false, currentLiveRemainingBalance);
-        
-        // Sync the live balance to the database cache if carry-over is active
-        if (currentSettings && currentSettings.carryOver && Math.abs((currentSettings.remainingBalance || 0) - currentLiveRemainingBalance) > 0.001) {
-            await setMonthlyBalanceCarryOver(displayYear, displayMonth, true, currentLiveRemainingBalance);
-        }
+    if (!currentSettings) {
+        const defaultCarryOver = localStorage.getItem('floosy_carry_over_default') === 'true';
+        await setMonthlyBalanceCarryOver(actualYear, actualMonth, defaultCarryOver, currentMonthBalance);
+        currentSettings = { carryOver: defaultCarryOver, remainingBalance: currentMonthBalance };
+    }
+
+    updateCarryOverUI(currentSettings.carryOver, currentMonthBalance);
+
+    // Sync the live balance to the database cache if carry-over is active.
+    if (currentSettings.carryOver &&
+        Math.abs((currentSettings.remainingBalance || 0) - currentMonthBalance) > 0.001) {
+        await setMonthlyBalanceCarryOver(actualYear, actualMonth, true, currentMonthBalance);
     }
 
     // Calculate income and spending (AR does NOT affect either - it's balance-only)
@@ -9391,19 +9394,9 @@ function renderBudgetDebtDueLine(year, month) {
             occurrence.event.isDebtPaid
                 ? total
                 : total + Math.round((Number(occurrence.event.amount) || 0) * 100), 0);
-        let line = document.getElementById('budget-debt-payments-due');
-        if (!line) {
-            line = document.createElement('div');
-            line.id = 'budget-debt-payments-due';
-            line.className = 'budget-debt-payments-due';
-            const anchor = document.getElementById('budget-outlook-spent');
-            if (anchor?.parentElement) {
-                anchor.parentElement.insertAdjacentElement('afterend', line);
-            } else {
-                document.getElementById('budget-limits-list')?.prepend(line);
-            }
-        }
-        line.textContent = `Debt payments due: $${formatCurrency(dueCents / 100)}`;
+        const total = document.getElementById('budget-debt-payments-due');
+        if (!total) throw new Error('The budget debt-payment total is unavailable.');
+        total.textContent = `$${formatCurrency(dueCents / 100)}`;
     }).catch(error => {
         console.error('Could not calculate planned debt payments for the budget:', error);
         showToast(`Could not calculate debt payments due: ${error.message}`, 'error');
