@@ -2,9 +2,13 @@ let plannerSelectedMonth = null;
 let plannerEvents = [];
 let plannerItems = [];
 let plannerRecords = [];
+let plannerDebts = [];
+let plannerUpcomingOccurrences = [];
 let plannerPriceCharts = new Map();
 let plannerExpandedItems = new Set();
 let plannerEventReturnFocus = null;
+let plannerConfirmationReturnFocus = null;
+let plannerPendingConfirmation = null;
 const PLANNER_OUTLOOK_RANGES = {
     '6-months': { label: '6 months', months: 6 },
     '12-months': { label: '12 months', months: 12 },
@@ -36,6 +40,19 @@ function plannerDateFromParts(year, month, day) {
     return new Date(year, month - 1, Math.min(day, lastDay));
 }
 
+function plannerNextMonthlyStartDate(day, today = new Date()) {
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    let startDate = plannerDateFromParts(today.getFullYear(), today.getMonth() + 1, day);
+    if (startDate < todayStart) {
+        startDate = plannerDateFromParts(today.getFullYear(), today.getMonth() + 2, day);
+    }
+    return formatDateLocal(startDate);
+}
+
+function plannerIsOccurrenceSkipped(event, date) {
+    return Boolean(event?.skippedOccurrences?.[date]);
+}
+
 function plannerGetOccurrences(event, year, month) {
     if (!plannerIsValidDate(event?.startDate) || (event.endDate && !plannerIsValidDate(event.endDate))) {
         console.warn('Planner skipped an event with a missing or invalid date:', event);
@@ -48,7 +65,8 @@ function plannerGetOccurrences(event, year, month) {
     const occurrences = [];
 
     if (event.frequency === 'once') {
-        if (startDate.getFullYear() === year && startDate.getMonth() === month - 1) {
+        if (startDate.getFullYear() === year && startDate.getMonth() === month - 1 &&
+            !plannerIsOccurrenceSkipped(event, event.startDate)) {
             occurrences.push({ date: event.startDate, event });
         }
         return occurrences;
@@ -57,9 +75,14 @@ function plannerGetOccurrences(event, year, month) {
     if (startDate > monthEnd || (endDate && endDate < monthStart)) return occurrences;
 
     if (event.frequency === 'monthly') {
-        const date = plannerDateFromParts(year, month, startDate.getDate());
+        const monthlyDay = Number(event.dayOfMonth);
+        const day = Number.isInteger(monthlyDay) && monthlyDay >= 1 && monthlyDay <= 31
+            ? monthlyDay
+            : startDate.getDate();
+        const date = plannerDateFromParts(year, month, day);
         const dateString = formatDateLocal(date);
-        if (date >= startDate && (!endDate || date <= endDate)) {
+        if (date >= startDate && (!endDate || date <= endDate) &&
+            !plannerIsOccurrenceSkipped(event, dateString)) {
             occurrences.push({ date: dateString, event });
         }
         return occurrences;
@@ -69,7 +92,10 @@ function plannerGetOccurrences(event, year, month) {
         const dayOffset = (startDate.getDay() - monthStart.getDay() + 7) % 7;
         for (let date = new Date(year, month - 1, 1 + dayOffset); date <= monthEnd; date.setDate(date.getDate() + 7)) {
             if (date < startDate || (endDate && date > endDate)) continue;
-            occurrences.push({ date: formatDateLocal(date), event });
+            const dateString = formatDateLocal(date);
+            if (!plannerIsOccurrenceSkipped(event, dateString)) {
+                occurrences.push({ date: dateString, event });
+            }
         }
     }
 
@@ -81,7 +107,7 @@ function plannerFrequencyLabel(event) {
     if (event.frequency === 'weekly') {
         return `Weekly · ${parseDateLocal(event.startDate).toLocaleDateString('en-US', { weekday: 'long' })}`;
     }
-    return `Monthly · day ${parseDateLocal(event.startDate).getDate()}`;
+    return `Monthly · day ${Number(event.dayOfMonth) || parseDateLocal(event.startDate).getDate()}`;
 }
 
 function plannerDestroyCharts() {
@@ -98,16 +124,185 @@ function plannerIsValidDate(value) {
 }
 
 function plannerGetMonthOccurrences(events, year, month) {
-    return events.flatMap(event => plannerGetOccurrences(event, year, month))
+    // return events.flatMap(event => plannerGetOccurrences(event, year, month))
+    //     .sort((left, right) => left.date.localeCompare(right.date));
+    return [
+        ...events.flatMap(event => plannerGetOccurrences(event, year, month)),
+        ...plannerGetDebtMonthOccurrences(plannerDebts, year, month)
+    ].sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function plannerGetDebtMonthOccurrences(debts, year, month) {
+    const monthStart = new Date(year, month - 1, 1);
+    const monthEnd = new Date(year, month, 0);
+    const occurrences = [];
+    // (Array.isArray(debts) ? debts : []).forEach(debt => {
+    (Array.isArray(debts) ? debts : []).map(debtNormalize).forEach(debt => {
+        Object.entries(debt.plannedCompletions || {}).forEach(([date, paymentId]) => {
+            if (!plannerIsValidDate(date)) return;
+            const dateValue = parseDateLocal(date);
+            if (dateValue < monthStart || dateValue > monthEnd) return;
+            const payment = (Array.isArray(debt.payments) ? debt.payments : [])
+                .find(item => String(item.id) === String(paymentId));
+            if (!payment) return;
+            occurrences.push({
+                date,
+                event: {
+                    id: `debt-${debt.id}-${payment.id}`,
+                    title: debt.purpose || debt.name || 'Debt payment',
+                    type: 'expense',
+                    amount: Number(payment.amount) || 0,
+                    frequency: 'once',
+                    recurrence: 'Debt payment',
+                    category: debt.category || 'Debt Repayment',
+                    person: '',
+                    debtId: debt.id,
+                    accountId: debt.accountId,
+                    paymentId: payment.id,
+                    isDebtProjection: true,
+                    isDebtPaid: true,
+                    isPlannedCompletion: true,
+                    status: 'received'
+                }
+            });
+        });
+        if (debt.status !== 'active') return;
+        const frequency = Math.max(1, Number(debt.frequencyMonths) || 1);
+        const monthlyCents = Math.round((Number(debt.monthlyPayment) || 0) * 100);
+        if (monthlyCents <= 0) return;
+        const paymentCount = Array.isArray(debt.payments) ? debt.payments.length : 0;
+        const firstDateValue = debt.firstPaymentDate || debt.startDate;
+        if (!plannerIsValidDate(firstDateValue)) return;
+        const firstDate = parseDateLocal(firstDateValue);
+        const hasTerm = debt.termMonths !== null && debt.termMonths !== undefined;
+        const totalPayments = !hasTerm
+            ? null
+            : debtGetPaymentCountForTerm(debt.termMonths, frequency);
+        const subscription = debt.kind === 'subscription';
+        if (hasTerm && !totalPayments) return;
+        const openEnded = subscription || !hasTerm;
+        const remainingCents = Math.round((debtGetState(debt).balance || 0) * 100);
+        const makeOccurrence = (date, number, paid, amountCents) => {
+            if (date < monthStart || date > monthEnd) return;
+            const dateString = formatDateLocal(date);
+            if (debt.plannedCompletions?.[dateString] || debt.skippedPlannedOccurrences?.[dateString]) return;
+            occurrences.push({
+                date: dateString,
+                event: {
+                    id: `debt-${debt.id}-${number}`,
+                    title: debt.purpose || debt.name || 'Debt payment',
+                    type: 'expense',
+                    amount: amountCents / 100,
+                    frequency: 'once',
+                    recurrence: `Every ${frequency} month${frequency === 1 ? '' : 's'}`,
+                    category: debt.category || 'Debt Repayment',
+                    debtId: debt.id,
+                    accountId: debt.accountId,
+                    paymentId: paid ? debt.payments?.[number - 1]?.id : null,
+                    isDebtProjection: true,
+                    isDebtPaid: paid,
+                    status: paid ? 'received' : 'pending'
+                }
+            });
+        };
+
+        if (!openEnded && totalPayments) {
+            const nextDueDate = debtGetNextPaymentDate(debt);
+            for (let number = 1; number <= totalPayments; number++) {
+                const date = number === paymentCount + 1 && nextDueDate
+                    ? nextDueDate
+                    : debtAddMonths(firstDate, (number - 1) * frequency);
+                makeOccurrence(
+                    date,
+                    number,
+                    number <= paymentCount,
+                    monthlyCents
+                );
+            }
+            return;
+        }
+
+        // let nextDate = debtGetNextPaymentDate(debt);
+        const nextDate = debtGetNextPaymentDate(debt);
+        if (!nextDate) return;
+        const anchorDate = nextDate;
+        const monthsToView = Math.max(0,
+            (monthStart.getFullYear() - anchorDate.getFullYear()) * 12 +
+            monthStart.getMonth() - anchorDate.getMonth());
+        const startIndex = Math.ceil(monthsToView / frequency);
+        let remaining = subscription
+            ? remainingCents
+            : Math.max(0, remainingCents - startIndex * monthlyCents);
+        let number = paymentCount + startIndex + 1;
+        // for (let generated = 0; generated < 36 && nextDate <= monthEnd; generated++) {
+        for (let generated = 0; generated < 36; generated++) {
+            const occurrenceDate = debtAddMonths(anchorDate, (startIndex + generated) * frequency);
+            if (occurrenceDate > monthEnd) break;
+            if (!subscription && remaining <= 0) break;
+            const amountCents = subscription ? monthlyCents : Math.min(monthlyCents, remaining);
+            // makeOccurrence(nextDate, number, false, amountCents);
+            makeOccurrence(occurrenceDate, number, false, amountCents);
+            if (!subscription) remaining -= amountCents;
+            number += 1;
+            // nextDate = debtAddMonths(firstDate, (number - 1) * frequency);
+        }
+    });
+    return occurrences;
+}
+
+function plannerCategoryTypeForEvent(type) {
+    return type === 'income' ? 'income' : 'spending';
+}
+
+function plannerGetUpcomingOccurrences(events, fromDate, toDate) {
+    const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    const end = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+    const fromStr = formatDateLocal(start);
+    const toStr = formatDateLocal(end);
+    const months = [];
+    const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+    const lastMonth = new Date(end.getFullYear(), end.getMonth(), 1);
+    while (cursor <= lastMonth) {
+        months.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
+        cursor.setMonth(cursor.getMonth() + 1);
+    }
+    return months.flatMap(({ year, month }) => plannerGetMonthOccurrences(events, year, month))
+        .filter(({ date }) => date >= fromStr && date <= toStr)
         .sort((left, right) => left.date.localeCompare(right.date));
 }
 
 function plannerGetTotals(occurrences) {
     const income = occurrences.reduce((sum, occurrence) =>
-        occurrence.event.type === 'income' ? sum + Number(occurrence.event.amount || 0) : sum, 0);
+        plannerGetMainBalanceType(occurrence.event) === 'income'
+            ? sum + Number(occurrence.event.amount || 0)
+            : sum, 0);
     const expenses = occurrences.reduce((sum, occurrence) =>
-        occurrence.event.type === 'expense' ? sum + Number(occurrence.event.amount || 0) : sum, 0);
+        plannerGetMainBalanceType(occurrence.event) === 'expense' &&
+        !occurrence.event.isDebtPaid
+            ? sum + Number(occurrence.event.amount || 0)
+            : sum, 0);
     return { income, expenses, remaining: income - expenses };
+}
+
+function plannerIsSavingsMode(event) {
+    if (event?.entryMode === 'savings') return true;
+    if (event?.entryMode === 'transaction') return false;
+    return event?.type === 'savings' ||
+        event?.balanceLocation === 'savings' ||
+        event?.balanceLocation === 'outside';
+}
+
+function plannerGetMainBalanceType(event) {
+    if (plannerIsSavingsMode(event)) {
+        const type = event.type === 'savings' ? 'income' : event.type;
+        if (type === 'income') {
+            const incomeSource = event.incomeSource ||
+                (event.type === 'savings' || event.balanceLocation === 'outside' ? 'external' : 'current');
+            return incomeSource === 'current' ? 'expense' : null;
+        }
+        return null;
+    }
+    return event.type === 'income' || event.type === 'expense' ? event.type : null;
 }
 
 function plannerSyncMonthControls(year, month) {
@@ -127,16 +322,23 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
         date,
         name: event.title,
         amount: Number(event.amount) || 0,
-        type: event.type,
+        type: plannerGetMainBalanceType(event) || (event.type === 'savings' ? 'income' : event.type),
         frequency: event.frequency,
-        recurrence: plannerFrequencyLabel(event)
+        // recurrence: plannerFrequencyLabel(event),
+        recurrence: event.recurrence || plannerFrequencyLabel(event),
+        status: event.status,
+        debtId: event.debtId,
+        isDebtProjection: event.isDebtProjection,
+        isDebtPaid: event.isDebtPaid
     }));
     return {
         year,
         month,
         items,
         colorRules: { income: 'income', expense: 'expense' },
+        // statuses: true,
         statuses: false,
+        // showStatus: false,
         showStatus: false,
         showTypeDetails: true,
         formatCurrency,
@@ -157,6 +359,7 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
                 label: 'Edit',
                 icon: 'fa-pen',
                 tone: 'primary',
+                isVisible: item => !item.isDebtProjection,
                 closeCardBeforeSelect: true,
                 onSelect: item => plannerEditEvent(item.id)
             },
@@ -165,6 +368,7 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
                 label: 'Delete',
                 icon: 'fa-trash',
                 tone: 'danger',
+                isVisible: item => !item.isDebtProjection,
                 closeCardBeforeSelect: true,
                 onSelect: item => plannerDeleteEvent(item.id)
             }
@@ -667,6 +871,7 @@ async function renderPlanner() {
         const { year, month } = plannerGetMonthParts();
         plannerSyncMonthControls(year, month);
         plannerEvents = await getAll(STORE_PLANNED_EVENTS);
+        plannerDebts = await getAll(STORE_DEBTS);
         plannerItems = await getAll(STORE_TRACKED_ITEMS);
         plannerRecords = await getAll(STORE_RECORDS);
         const occurrences = plannerGetMonthOccurrences(plannerEvents, year, month);
@@ -675,6 +880,9 @@ async function renderPlanner() {
         plannerRenderKpis(occurrences, totals);
         plannerRenderCalendar(occurrences, totals);
         plannerRenderItems();
+        if (typeof renderUpcomingWidget === 'function') {
+            renderUpcomingWidget();
+        }
     } catch (error) {
         console.error('Failed to load planner data:', error);
         showToast('Could not load planner data. Please try again.', 'error');
@@ -686,10 +894,20 @@ function plannerResetEventForm() {
     if (!form) return;
     form.reset();
     form.elements.id.value = '';
-    form.elements.type.value = 'income';
+    form.elements.entryMode.value = 'transaction';
+    form.elements.type.value = 'spending';
+    form.elements.incomeSource.value = 'current';
     form.elements.frequency.value = 'monthly';
-    form.elements.startDate.value = formatDateLocal(new Date());
+    const today = new Date();
+    form.elements.startDate.value = formatDateLocal(today);
+    form.elements.monthlyDay.value = String(today.getDate());
     form.elements.endDate.value = '';
+    form.elements.person.value = '';
+    form.elements.savingsAccountId.value = '';
+    plannerPopulateEventPeople();
+    plannerPopulateEventSavingsAccounts();
+    plannerPopulateEventCategories('spending');
+    plannerUpdateEventModeFields();
     form.elements.frequency.dispatchEvent(new Event('change'));
     plannerCloseEventModal();
     document.getElementById('planner-event-form-title').textContent = 'New planned event';
@@ -697,6 +915,10 @@ function plannerResetEventForm() {
 
 function plannerOpenEventModal() {
     const modal = document.getElementById('planner-event-modal');
+    const form = document.getElementById('planner-event-form');
+    plannerPopulateEventPeople(form?.elements.person.value || '');
+    plannerPopulateEventSavingsAccounts(form?.elements.savingsAccountId.value || '');
+    plannerPopulateEventCategories(form?.elements.type.value || 'income', form?.elements.category.value || '');
     plannerEventReturnFocus = document.activeElement;
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
@@ -723,11 +945,23 @@ function plannerEditEvent(id) {
     if (!event || !form) return;
     form.elements.id.value = event.id;
     form.elements.title.value = event.title;
-    form.elements.type.value = event.type;
+    form.elements.type.value = event.type === 'income' || event.type === 'savings'
+        ? 'income'
+        : 'spending';
+    form.elements.entryMode.value = plannerIsSavingsMode(event) ? 'savings' : 'transaction';
     form.elements.amount.value = event.amount;
+    form.elements.person.value = event.person || '';
+    form.elements.savingsAccountId.value = event.savingsAccountId || '';
+    form.elements.incomeSource.value = event.incomeSource ||
+        (event.type === 'savings' || event.balanceLocation === 'outside' ? 'external' : 'current');
     form.elements.frequency.value = event.frequency;
+    form.elements.monthlyDay.value = String(
+        event.dayOfMonth || parseDateLocal(event.startDate).getDate()
+    );
     form.elements.startDate.value = event.startDate;
     form.elements.endDate.value = event.endDate || '';
+    plannerPopulateEventCategories(form.elements.type.value, event.category || '');
+    plannerUpdateEventModeFields();
     form.elements.frequency.dispatchEvent(new Event('change'));
     document.getElementById('planner-event-form-title').textContent = 'Edit planned event';
     plannerOpenEventModal();
@@ -744,6 +978,84 @@ function plannerResetItemForm() {
     plannerUpdateItemFormFields();
     form.hidden = true;
     document.getElementById('planner-item-form-title').textContent = 'Track an item';
+}
+
+function plannerPopulateEventCategories(type = 'income', selectedCategory = '') {
+    const categorySelect = document.querySelector('#planner-event-form [name="category"]');
+    if (!categorySelect) return;
+    const categoryType = plannerCategoryTypeForEvent(type);
+    const availableCategories = (Array.isArray(categories) ? categories : [])
+        .filter(category => category.type === categoryType);
+    const options = availableCategories
+        .slice()
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map(category => `<option value="${plannerEscape(category.name)}">${plannerEscape(category.name)}</option>`)
+        .join('');
+    const retainedCategory = selectedCategory &&
+        !availableCategories.some(category => category.name === selectedCategory)
+        ? `<option value="${plannerEscape(selectedCategory)}">${plannerEscape(selectedCategory)} (existing category)</option>`
+        : '';
+    const placeholder = availableCategories.length ? 'Uncategorized' : `No ${categoryType} categories`;
+    categorySelect.innerHTML = `<option value="">${plannerEscape(placeholder)}</option>${options}${retainedCategory}`;
+    categorySelect.value = selectedCategory;
+    categorySelect.disabled = false;
+}
+
+function plannerPopulateEventPeople(selectedPerson = '') {
+    const personSelect = document.querySelector('#planner-event-form [name="person"]');
+    if (!personSelect) return;
+    const peopleOptions = (Array.isArray(people) ? people : [])
+        .slice()
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map(person => `<option value="${plannerEscape(person.name)}">${plannerEscape(person.name)}</option>`)
+        .join('');
+    personSelect.innerHTML = `<option value="">Select Person (Optional)</option>${peopleOptions}`;
+    personSelect.value = selectedPerson;
+}
+
+function plannerPopulateEventSavingsAccounts(selectedAccountId = '') {
+    const accountSelect = document.querySelector('#planner-event-form [name="savingsAccountId"]');
+    if (!accountSelect) return;
+    const accountOptions = (Array.isArray(savingsAccounts) ? savingsAccounts : [])
+        .map(account => `<option value="${plannerEscape(account.id)}">${plannerEscape(account.name)}</option>`)
+        .join('');
+    accountSelect.innerHTML = `<option value="">Select savings account</option>${accountOptions}`;
+    accountSelect.value = selectedAccountId ? String(selectedAccountId) : '';
+}
+
+function plannerUpdateEventModeFields() {
+    const form = document.getElementById('planner-event-form');
+    if (!form) return;
+    const isSavingsMode = form.elements.entryMode.value === 'savings';
+    form.querySelectorAll('[data-entry-mode]').forEach(button => {
+        const isActive = button.dataset.entryMode === form.elements.entryMode.value;
+        button.classList.toggle('active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+    });
+    const savingsField = form.querySelector('.planner-event-savings-field');
+    const typeHint = form.querySelector('.planner-event-type-hint');
+    savingsField.hidden = !isSavingsMode;
+    typeHint.hidden = !isSavingsMode;
+    form.elements.savingsAccountId.required = isSavingsMode;
+    form.elements.savingsAccountId.disabled = !isSavingsMode;
+    const incomeSourceField = form.querySelector('.planner-event-income-source-field');
+    const usesIncomeSource = isSavingsMode &&
+        !!form.elements.savingsAccountId.value &&
+        form.elements.type.value === 'income';
+    incomeSourceField.hidden = !usesIncomeSource;
+    form.elements.incomeSource.disabled = !usesIncomeSource;
+    if (!usesIncomeSource) form.elements.incomeSource.value = 'current';
+}
+
+function plannerSetEventMode(mode) {
+    const form = document.getElementById('planner-event-form');
+    if (!form || !['transaction', 'savings'].includes(mode)) return;
+    form.elements.entryMode.value = mode;
+    form.elements.type.value = mode === 'savings' ? 'income' : 'spending';
+    form.elements.savingsAccountId.value = '';
+    form.elements.incomeSource.value = 'current';
+    plannerPopulateEventCategories(form.elements.type.value);
+    plannerUpdateEventModeFields();
 }
 
 function plannerPopulateItemCategories(type = 'spending', selectedCategory = '') {
@@ -786,23 +1098,394 @@ function plannerEditItem(id) {
     form.elements.name.focus();
 }
 
+function plannerFormatEventType(type) {
+    if (type === 'income') return 'Income';
+    if (type === 'savings') return 'Savings';
+    return 'Spending';
+}
+
+function plannerGetCompletion(event, date) {
+    if (event.isDebtProjection) {
+        return event.isPlannedCompletion && event.isDebtPaid && event.paymentId
+            ? { kind: 'debt', paymentId: event.paymentId }
+            : null;
+    }
+    return event.completedOccurrences?.[date] || null;
+}
+
+function plannerOpenConfirmation(date) {
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+    if (!occurrences.length) return;
+
+    plannerPendingConfirmation = { date, occurrences };
+    const dateLabel = parseDateLocal(date).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+    });
+    document.getElementById('planned-confirm-title').textContent = occurrences.length > 1
+        ? `Confirm ${occurrences.length} transactions`
+        : 'Confirm transaction';
+    document.getElementById('planned-confirm-details').innerHTML = `
+      <p class="planned-confirm-date">${plannerEscape(dateLabel)}</p>
+      ${occurrences.map(({ event }) => `
+      <article class="planned-confirm-item">
+        <div class="planned-confirm-item-heading">
+          <strong>${plannerEscape(event.title || event.category || 'Planned transaction')}</strong>
+          <span>${plannerEscape(plannerIsSavingsMode(event)
+            ? (event.type === 'expense' ? 'Savings withdrawal' : 'Savings deposit')
+            : plannerFormatEventType(event.type))}</span>
+        </div>
+        <dl>
+          <div><dt>Amount</dt><dd data-privacy-value>$${formatCurrency(Number(event.amount) || 0)}</dd></div>
+          <div><dt>Category</dt><dd>${plannerEscape(event.category || 'Uncategorized')}</dd></div>
+          ${plannerIsSavingsMode(event) ? `
+          <div><dt>Savings account</dt><dd>${plannerEscape(
+            savingsAccounts.find(account => Number(account.id) === Number(event.savingsAccountId))?.name ||
+            'Account unavailable'
+          )}</dd></div>
+          ${event.type === 'income' || event.type === 'savings'
+            ? `<div><dt>Source</dt><dd>${event.incomeSource === 'external' ||
+              event.balanceLocation === 'outside' || event.type === 'savings'
+                ? 'Outside source'
+                : 'Main balance'}</dd></div>`
+            : ''}
+          ` : ''}
+        </dl>
+      </article>
+      `).join('')}
+    `;
+
+    const modal = document.getElementById('planned-confirm-modal');
+    plannerConfirmationReturnFocus = document.activeElement;
+    modal.classList.add('active');
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+    document.getElementById('planned-confirm-cancel').focus();
+}
+
+function plannerCloseConfirmation() {
+    const modal = document.getElementById('planned-confirm-modal');
+    if (!modal) return;
+    modal.classList.remove('active');
+    const returnFocus = plannerConfirmationReturnFocus instanceof HTMLElement &&
+        plannerConfirmationReturnFocus.isConnected
+        ? plannerConfirmationReturnFocus
+        : document.querySelector('#upcoming-widget [data-planned-action="confirm"]');
+    returnFocus?.focus();
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('modal-open');
+    plannerConfirmationReturnFocus = null;
+    plannerPendingConfirmation = null;
+}
+
+async function plannerCreateConfirmedOccurrence(occurrence, date) {
+    const { event } = occurrence;
+    if (event.isDebtProjection) {
+        if (typeof debtRecordPlannedPayment !== 'function') {
+            throw new Error('Debt payment recording is unavailable.');
+        }
+        const payment = await debtRecordPlannedPayment(
+            event.debtId,
+            date,
+            event.accountId,
+            Number(event.amount)
+        );
+        return { kind: 'debt', paymentId: payment.paymentId, debtId: event.debtId };
+    }
+
+    const accountId = event.savingsAccountId ? Number(event.savingsAccountId) : null;
+    const usesSavingsAccount = event.balanceLocation === 'savings' || event.balanceLocation === 'outside';
+    const requiresSavingsAccount = usesSavingsAccount || event.type === 'savings';
+    const selectedAccountExists = accountId &&
+        Array.isArray(savingsAccounts) &&
+        savingsAccounts.some(account => Number(account.id) === accountId);
+    if (requiresSavingsAccount && !accountId) {
+        throw new Error('Choose a savings account for this planned event in the Planner.');
+    }
+    if (accountId && !selectedAccountExists) {
+        throw new Error('The savings account for this planned event no longer exists. Edit the event in the Planner.');
+    }
+    const item = event.title || event.category || 'Planned transaction';
+    const eventType = event.type === 'income' || event.type === 'savings' ? 'income' : 'spending';
+    if (accountId) {
+        const account = savingsAccounts.find(item => Number(item.id) === accountId);
+        const savingsTransaction = {
+            accountId,
+            type: eventType === 'income' ? 'deposit' : 'withdrawal',
+            amount: Number(event.amount),
+            date,
+            item,
+            person: event.person || '',
+            category: event.category || '',
+            notes: `Planned ${plannerFormatEventType(event.type).toLowerCase()}: ${item}`,
+            linkedRecordId: 0,
+            managedByPlanner: true,
+            plannedEventId: event.id,
+            plannedDate: date
+        };
+        const transactionId = await add(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
+        let transferRecordId = null;
+        try {
+            const incomeSource = event.incomeSource ||
+                (event.balanceLocation === 'outside' || event.type === 'savings' ? 'external' : 'current');
+            if (eventType === 'income' && incomeSource === 'current') {
+                transferRecordId = await add(STORE_RECORDS, {
+                    formatType: 'single',
+                    type: 'spending',
+                    date,
+                    timestamp: Date.now(),
+                    item,
+                    category: 'Savings Transfer',
+                    person: event.person || '',
+                    amount: Number(event.amount),
+                    quantity: '1',
+                    notes: `Planned savings transfer: ${item}`,
+                    savingsAccountId: accountId,
+                    savingsBeneficiary: account?.person || '',
+                    isSavingsTransfer: true,
+                    savingsTransactionType: 'deposit',
+                    managedByPlanner: true,
+                    plannedEventId: event.id,
+                    plannedDate: date
+                });
+                savingsTransaction.id = transactionId;
+                savingsTransaction.linkedRecordId = transferRecordId;
+                await updateRecord(STORE_SAVINGS_TRANSACTIONS, savingsTransaction);
+            }
+            const completion = { kind: 'savings', transactionId, recordId: transferRecordId };
+            const updatedEvent = {
+                ...event,
+                completedOccurrences: { ...(event.completedOccurrences || {}), [date]: completion },
+                updatedAt: new Date().toISOString()
+            };
+            await updateRecord(STORE_PLANNED_EVENTS, updatedEvent);
+            event.completedOccurrences = updatedEvent.completedOccurrences;
+            return completion;
+        } catch (error) {
+            if (transferRecordId) await remove(STORE_RECORDS, transferRecordId);
+            await remove(STORE_SAVINGS_TRANSACTIONS, transactionId);
+            throw error;
+        }
+    }
+
+    const recordId = await add(STORE_RECORDS, {
+        formatType: 'single',
+        type: eventType,
+        date,
+        timestamp: Date.now(),
+        item,
+        category: event.category || '',
+        person: event.person || '',
+        amount: Number(event.amount),
+        quantity: '1',
+        notes: `Planned ${plannerFormatEventType(event.type).toLowerCase()}: ${item}`,
+        savingsAccountId: null,
+        savingsBeneficiary: '',
+        isSavingsTransfer: false,
+        savingsTransactionType: null,
+        managedByPlanner: true,
+        plannedEventId: event.id,
+        plannedDate: date
+    });
+    const completion = { kind: 'record', recordId };
+    const updatedEvent = {
+        ...event,
+        completedOccurrences: { ...(event.completedOccurrences || {}), [date]: completion },
+        updatedAt: new Date().toISOString()
+    };
+    try {
+        await updateRecord(STORE_PLANNED_EVENTS, updatedEvent);
+    } catch (error) {
+        await remove(STORE_RECORDS, recordId);
+        throw error;
+    }
+    event.completedOccurrences = updatedEvent.completedOccurrences;
+    return completion;
+}
+
+async function plannerConfirmUpcoming() {
+    if (!plannerPendingConfirmation) return;
+    const submitButton = document.getElementById('planned-confirm-submit');
+    const { date, occurrences } = plannerPendingConfirmation;
+    submitButton.disabled = true;
+    const completed = [];
+    try {
+        for (const occurrence of occurrences) {
+            if (plannerGetCompletion(occurrence.event, date)) continue;
+            const completion = await plannerCreateConfirmedOccurrence(occurrence, date);
+            completed.push({ occurrence, completion });
+        }
+        plannerCloseConfirmation();
+        await refreshData();
+        await renderPlanner();
+        showToast('Planned transaction confirmed.', 'success');
+    } catch (error) {
+        for (const { occurrence, completion } of completed.reverse()) {
+            try {
+                if (completion.kind === 'debt') {
+                    await debtUndoPlannedPayment(completion.debtId, completion.paymentId);
+                } else if (completion.kind === 'savings') {
+                    await remove(STORE_SAVINGS_TRANSACTIONS, completion.transactionId);
+                    if (completion.recordId) await remove(STORE_RECORDS, completion.recordId);
+                    delete occurrence.event.completedOccurrences[date];
+                    await updateRecord(STORE_PLANNED_EVENTS, occurrence.event);
+                } else {
+                    await remove(STORE_RECORDS, completion.recordId);
+                    delete occurrence.event.completedOccurrences[date];
+                    await updateRecord(STORE_PLANNED_EVENTS, occurrence.event);
+                }
+            } catch (rollbackError) {
+                console.error('Could not roll back a partially confirmed planned transaction:', rollbackError);
+            }
+        }
+        console.error('Failed to confirm planned transaction:', error);
+        showToast(`Could not confirm planned transaction: ${error.message}`, 'error');
+    } finally {
+        submitButton.disabled = false;
+        await renderUpcomingWidget();
+    }
+}
+
+async function plannerUndoUpcoming(date) {
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+    const completed = occurrences.filter(({ event }) => plannerGetCompletion(event, date));
+    if (!completed.length || !await showConfirm('Undo the recorded transactions for this planned date?')) return;
+    try {
+        for (const { event } of completed) {
+            const completion = plannerGetCompletion(event, date);
+            if (completion.kind === 'debt') {
+                await debtUndoPlannedPayment(event.debtId, completion.paymentId);
+            } else {
+                if (completion.kind === 'savings') {
+                    await remove(STORE_SAVINGS_TRANSACTIONS, completion.transactionId);
+                    if (completion.recordId) await remove(STORE_RECORDS, completion.recordId);
+                } else if (completion.kind === 'record') {
+                    await remove(STORE_RECORDS, completion.recordId);
+                }
+                const updatedEvent = {
+                    ...event,
+                    completedOccurrences: { ...(event.completedOccurrences || {}) },
+                    updatedAt: new Date().toISOString()
+                };
+                delete updatedEvent.completedOccurrences[date];
+                await updateRecord(STORE_PLANNED_EVENTS, updatedEvent);
+                event.completedOccurrences = updatedEvent.completedOccurrences;
+            }
+        }
+        await refreshData();
+        await renderPlanner();
+        showToast('Planned transaction undone.', 'success');
+    } catch (error) {
+        console.error('Failed to undo planned transaction:', error);
+        showToast(`Could not undo planned transaction: ${error.message}`, 'error');
+    } finally {
+        await renderUpcomingWidget();
+    }
+}
+
+async function plannerSkipUpcoming(date) {
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+    const pending = occurrences.filter(({ event }) => !plannerGetCompletion(event, date));
+    if (!pending.length || !await showConfirm(
+        `Skip ${pending.length === 1 ? 'this planned transaction' : `${pending.length} planned transactions`} for this date? Future recurring occurrences will remain scheduled.`
+    )) return;
+
+    const updatedItems = [];
+    try {
+        const [plannedEvents, debts] = await Promise.all([
+            getAll(STORE_PLANNED_EVENTS),
+            getAll(STORE_DEBTS)
+        ]);
+        for (const { event } of pending) {
+            if (event.isDebtProjection) {
+                const original = debts.find(debt => String(debt.id) === String(event.debtId));
+                if (!original) throw new Error('The planned debt payment could not be found.');
+                const updated = {
+                    ...original,
+                    skippedPlannedOccurrences: {
+                        ...(original.skippedPlannedOccurrences || {}),
+                        [date]: true
+                    },
+                    updatedAt: new Date().toISOString()
+                };
+                await updateRecord(STORE_DEBTS, updated);
+                updatedItems.push({ store: STORE_DEBTS, original });
+            } else {
+                const original = plannedEvents.find(item => String(item.id) === String(event.id));
+                if (!original) throw new Error('The planned event could not be found.');
+                const updated = {
+                    ...original,
+                    skippedOccurrences: {
+                        ...(original.skippedOccurrences || {}),
+                        [date]: true
+                    },
+                    updatedAt: new Date().toISOString()
+                };
+                await updateRecord(STORE_PLANNED_EVENTS, updated);
+                updatedItems.push({ store: STORE_PLANNED_EVENTS, original });
+            }
+        }
+        await refreshData();
+        await renderPlanner();
+        showToast('Planned event skipped.', 'success');
+    } catch (error) {
+        for (const { store, original } of updatedItems.reverse()) {
+            try {
+                await updateRecord(store, original);
+            } catch (rollbackError) {
+                console.error('Could not roll back a partially skipped planned event:', rollbackError);
+            }
+        }
+        console.error('Failed to skip planned event:', error);
+        showToast(`Could not skip the planned event: ${error.message}`, 'error');
+    } finally {
+        await renderUpcomingWidget();
+    }
+}
+
 function plannerInit() {
     const monthInput = document.getElementById('planner-month');
     const eventForm = document.getElementById('planner-event-form');
     const eventModal = document.getElementById('planner-event-modal');
     const itemForm = document.getElementById('planner-item-form');
     const itemsContainer = document.getElementById('planner-items');
+    const upcomingWidget = document.getElementById('upcoming-widget');
+    const confirmationModal = document.getElementById('planned-confirm-modal');
     const eventFrequency = eventForm.elements.frequency;
+    const eventType = eventForm.elements.type;
     const itemType = itemForm.elements.type;
     const itemCategory = itemForm.elements.category;
     const endDateLabel = eventForm.querySelector('.planner-end-date-field');
-    const updateEndDateVisibility = () => {
+    const startDateLabel = eventForm.querySelector('.planner-start-date-field');
+    const monthlyDayLabel = eventForm.querySelector('.planner-monthly-day-field');
+    const entryModeButtons = eventForm.querySelectorAll('[data-entry-mode]');
+    const savingsAccountSelect = eventForm.elements.savingsAccountId;
+    const updateScheduleFields = () => {
         const isOneTime = eventFrequency.value === 'once';
-        endDateLabel.hidden = isOneTime;
-        if (isOneTime) eventForm.elements.endDate.value = '';
+        const isMonthly = eventFrequency.value === 'monthly';
+        startDateLabel.hidden = isMonthly;
+        eventForm.elements.startDate.required = !isMonthly;
+        monthlyDayLabel.hidden = !isMonthly;
+        eventForm.elements.monthlyDay.required = isMonthly;
+        eventForm.elements.monthlyDay.disabled = !isMonthly;
+        endDateLabel.hidden = isOneTime || isMonthly;
+        if (isOneTime || isMonthly) eventForm.elements.endDate.value = '';
     };
-    eventFrequency.addEventListener('change', updateEndDateVisibility);
-    updateEndDateVisibility();
+    eventFrequency.addEventListener('change', updateScheduleFields);
+    eventType.addEventListener('change', () => {
+        plannerPopulateEventCategories(eventType.value);
+        plannerUpdateEventModeFields();
+    });
+    entryModeButtons.forEach(button => {
+        button.addEventListener('click', () => plannerSetEventMode(button.dataset.entryMode));
+    });
+    savingsAccountSelect.addEventListener('change', plannerUpdateEventModeFields);
+    plannerPopulateEventPeople();
+    plannerPopulateEventSavingsAccounts();
+    plannerPopulateEventCategories(eventType.value);
+    plannerUpdateEventModeFields();
+    updateScheduleFields();
 
     document.getElementById('planner-add-event-toggle').addEventListener('click', () => {
         plannerResetEventForm();
@@ -815,6 +1498,26 @@ function plannerInit() {
     });
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && eventModal.classList.contains('active')) plannerResetEventForm();
+        if (event.key === 'Escape' && confirmationModal.classList.contains('active')) plannerCloseConfirmation();
+    });
+    upcomingWidget?.addEventListener('click', async event => {
+        if (!(event.target instanceof Element)) return;
+        const action = event.target.closest('[data-planned-action]');
+        if (!action) return;
+        const date = action.getAttribute('data-date');
+        if (action.getAttribute('data-planned-action') === 'confirm') {
+            plannerOpenConfirmation(date);
+        } else if (action.getAttribute('data-planned-action') === 'undo') {
+            await plannerUndoUpcoming(date);
+        } else if (action.getAttribute('data-planned-action') === 'skip') {
+            await plannerSkipUpcoming(date);
+        }
+    });
+    document.getElementById('planned-confirm-cancel').addEventListener('click', plannerCloseConfirmation);
+    document.getElementById('planned-confirm-close').addEventListener('click', plannerCloseConfirmation);
+    document.getElementById('planned-confirm-submit').addEventListener('click', plannerConfirmUpcoming);
+    confirmationModal.addEventListener('click', event => {
+        if (event.target === confirmationModal) plannerCloseConfirmation();
     });
     document.getElementById('planner-add-item-toggle').addEventListener('click', () => {
         plannerResetItemForm();
@@ -837,10 +1540,37 @@ function plannerInit() {
         const formData = new FormData(eventForm);
         const eventName = String(formData.get('title') || '').trim();
         const amount = Number(formData.get('amount'));
-        const type = String(formData.get('type'));
+        const selectedType = String(formData.get('type'));
+        const type = selectedType === 'spending' ? 'expense' : selectedType;
         const frequency = String(formData.get('frequency'));
-        const startDate = String(formData.get('startDate'));
-        const endDate = String(formData.get('endDate') || '');
+        const entryMode = String(formData.get('entryMode') || 'transaction');
+        const id = formData.get('id');
+        const existing = id ? plannerEvents.find(item => String(item.id) === String(id)) : null;
+        const monthlyDay = Number(formData.get('monthlyDay'));
+        let startDate = String(formData.get('startDate') || '');
+        let endDate = String(formData.get('endDate') || '');
+        const category = String(formData.get('category') || '').trim();
+        const person = String(formData.get('person') || '').trim();
+        const selectedBalanceLocation = entryMode === 'savings' ? 'savings' : 'main';
+        const savingsAccountValue = entryMode === 'savings'
+            ? String(eventForm.elements.savingsAccountId.value || '')
+            : '';
+        const savingsAccountId = savingsAccountValue ? Number(savingsAccountValue) : null;
+        const incomeSource = entryMode === 'savings' && type === 'income'
+            ? String(formData.get('incomeSource') || 'current')
+            : 'current';
+        if (frequency === 'monthly') {
+            if (!Number.isInteger(monthlyDay) || monthlyDay < 1 || monthlyDay > 31) {
+                showToast('Enter a monthly day from 1 to 31.', 'warning');
+                return;
+            }
+            startDate = existing?.frequency === 'monthly' && plannerIsValidDate(existing.startDate)
+                ? existing.startDate
+                : plannerNextMonthlyStartDate(monthlyDay);
+            endDate = '';
+        } else if (frequency === 'once') {
+            endDate = '';
+        }
         if (!Number.isFinite(amount) || amount <= 0 || !parseDateLocal(startDate).getTime()) {
             showToast('Enter a valid date and an amount greater than zero.', 'warning');
             return;
@@ -849,22 +1579,41 @@ function plannerInit() {
             showToast('The end date must be on or after the first date.', 'warning');
             return;
         }
-        if (!['income', 'expense'].includes(type) || !['once', 'monthly', 'weekly'].includes(frequency)) {
-            showToast('Choose a valid event type and repeat schedule.', 'warning');
+        if (!['income', 'expense'].includes(type) ||
+            !['transaction', 'savings'].includes(entryMode) ||
+            !['once', 'monthly', 'weekly'].includes(frequency)) {
+            showToast('Choose a valid transaction type, entry mode, and repeat schedule.', 'warning');
+            return;
+        }
+        if (entryMode === 'savings' &&
+            (!savingsAccountId || !Array.isArray(savingsAccounts) ||
+                !savingsAccounts.some(account => Number(account.id) === savingsAccountId))) {
+            showToast('Choose a savings account for this planned event.', 'warning');
+            return;
+        }
+        if (entryMode === 'savings' && type === 'income' &&
+            !['current', 'external'].includes(incomeSource)) {
+            showToast('Choose where this savings income comes from.', 'warning');
             return;
         }
         if (frequency === 'once' && endDate) {
             showToast('A one-time event cannot have an end date.', 'warning');
             return;
         }
-
         try {
-            const id = formData.get('id');
             const record = {
-                title: eventName || (type === 'income' ? 'Income' : 'Expense'),
+                ...(existing || {}),
+                title: eventName || category,
                 type,
+                entryMode,
+                category,
+                person,
+                balanceLocation: selectedBalanceLocation,
+                incomeSource,
+                savingsAccountId,
                 amount,
                 frequency,
+                dayOfMonth: frequency === 'monthly' ? monthlyDay : null,
                 startDate,
                 endDate,
                 updatedAt: new Date().toISOString()

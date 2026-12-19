@@ -81,6 +81,7 @@ Planner events and item prices are stored separately from actual transactions. T
 - **Current month**: clears only the current month's transactions.
 - **Custom period**: clears transactions in a selected date range.
 - **Granular control**: choose what to reset (transactions, savings, categories, people).
+- A full database reset or category reset restores the built-in income and spending categories.
 - **Planner data**: optionally clear all planned events and tracked item price histories, independent of the selected transaction range.
 ## Technology
  
