@@ -61,7 +61,7 @@ async function run() {
     });
     const plannerPath = path.resolve(__dirname, '..', 'js', 'planner.js');
     const source = fs.readFileSync(plannerPath, 'utf8') +
-        '\nglobalThis.plannerTestApi = { plannerCreateConfirmedOccurrence, plannerGetOccurrences, plannerGetUpcomingOccurrences, plannerNextMonthlyStartDate, plannerGetMainBalanceType, plannerGetTotals, plannerSkipUpcoming, setUpcoming: value => plannerUpcomingOccurrences = value };';
+        '\nglobalThis.plannerTestApi = { plannerCreateConfirmedOccurrence, plannerGetOccurrences, plannerGetUpcomingOccurrences, plannerGetUpcomingWidgetRange, plannerNextMonthlyStartDate, plannerGetMainBalanceType, plannerGetTotals, plannerSkipUpcoming, setUpcoming: value => plannerUpcomingOccurrences = value };';
     vm.runInContext(source, context, { filename: plannerPath });
     const { plannerCreateConfirmedOccurrence } = context.plannerTestApi;
 
@@ -177,6 +177,25 @@ async function run() {
         '2026-12-22',
         '2026-12-29'
     ]);
+    const upcomingWithSkipped = Array.from(
+        context.plannerTestApi.plannerGetUpcomingOccurrences(
+            [skippedWeeklyEvent],
+            new Date(2026, 11, 1),
+            new Date(2026, 11, 31),
+            true
+        ),
+        occurrence => [occurrence.date, occurrence.isSkipped]
+    );
+    assert.deepEqual(upcomingWithSkipped, [
+        ['2026-12-01', false],
+        ['2026-12-08', true],
+        ['2026-12-15', false],
+        ['2026-12-22', false],
+        ['2026-12-29', false]
+    ]);
+    const widgetRange = context.plannerTestApi.plannerGetUpcomingWidgetRange(new Date(2026, 11, 1, 15));
+    assert.equal(context.formatDateLocal(widgetRange.start), '2026-12-01');
+    assert.equal(context.formatDateLocal(widgetRange.end), '2026-12-03');
     const eventToSkip = {
         id: 77,
         frequency: 'weekly',
@@ -207,6 +226,8 @@ async function run() {
     console.log('PASS Savings-mode planned deposits affect the main balance only when funded by it');
     console.log('PASS Skipping a recurring occurrence leaves later dates scheduled');
     console.log('PASS Skipping a planned event stores the skipped occurrence');
+    console.log('PASS Widget range includes only today and the following two days');
+    console.log('PASS Skipped occurrences remain available to the widget');
 }
 
 run().catch(error => {

@@ -53,7 +53,7 @@ function plannerIsOccurrenceSkipped(event, date) {
     return Boolean(event?.skippedOccurrences?.[date]);
 }
 
-function plannerGetOccurrences(event, year, month) {
+function plannerGetOccurrences(event, year, month, includeSkipped = false) {
     if (!plannerIsValidDate(event?.startDate) || (event.endDate && !plannerIsValidDate(event.endDate))) {
         console.warn('Planner skipped an event with a missing or invalid date:', event);
         return [];
@@ -66,8 +66,8 @@ function plannerGetOccurrences(event, year, month) {
 
     if (event.frequency === 'once') {
         if (startDate.getFullYear() === year && startDate.getMonth() === month - 1 &&
-            !plannerIsOccurrenceSkipped(event, event.startDate)) {
-            occurrences.push({ date: event.startDate, event });
+            (includeSkipped || !plannerIsOccurrenceSkipped(event, event.startDate))) {
+            occurrences.push({ date: event.startDate, event, isSkipped: plannerIsOccurrenceSkipped(event, event.startDate) });
         }
         return occurrences;
     }
@@ -82,8 +82,8 @@ function plannerGetOccurrences(event, year, month) {
         const date = plannerDateFromParts(year, month, day);
         const dateString = formatDateLocal(date);
         if (date >= startDate && (!endDate || date <= endDate) &&
-            !plannerIsOccurrenceSkipped(event, dateString)) {
-            occurrences.push({ date: dateString, event });
+            (includeSkipped || !plannerIsOccurrenceSkipped(event, dateString))) {
+            occurrences.push({ date: dateString, event, isSkipped: plannerIsOccurrenceSkipped(event, dateString) });
         }
         return occurrences;
     }
@@ -93,8 +93,8 @@ function plannerGetOccurrences(event, year, month) {
         for (let date = new Date(year, month - 1, 1 + dayOffset); date <= monthEnd; date.setDate(date.getDate() + 7)) {
             if (date < startDate || (endDate && date > endDate)) continue;
             const dateString = formatDateLocal(date);
-            if (!plannerIsOccurrenceSkipped(event, dateString)) {
-                occurrences.push({ date: dateString, event });
+            if (includeSkipped || !plannerIsOccurrenceSkipped(event, dateString)) {
+                occurrences.push({ date: dateString, event, isSkipped: plannerIsOccurrenceSkipped(event, dateString) });
             }
         }
     }
@@ -123,16 +123,16 @@ function plannerIsValidDate(value) {
         date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
 }
 
-function plannerGetMonthOccurrences(events, year, month) {
+function plannerGetMonthOccurrences(events, year, month, includeSkipped = false) {
     // return events.flatMap(event => plannerGetOccurrences(event, year, month))
     //     .sort((left, right) => left.date.localeCompare(right.date));
     return [
-        ...events.flatMap(event => plannerGetOccurrences(event, year, month)),
-        ...plannerGetDebtMonthOccurrences(plannerDebts, year, month)
+        ...events.flatMap(event => plannerGetOccurrences(event, year, month, includeSkipped)),
+        ...plannerGetDebtMonthOccurrences(plannerDebts, year, month, includeSkipped)
     ].sort((left, right) => left.date.localeCompare(right.date));
 }
 
-function plannerGetDebtMonthOccurrences(debts, year, month) {
+function plannerGetDebtMonthOccurrences(debts, year, month, includeSkipped = false) {
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0);
     const occurrences = [];
@@ -185,9 +185,11 @@ function plannerGetDebtMonthOccurrences(debts, year, month) {
         const makeOccurrence = (date, number, paid, amountCents) => {
             if (date < monthStart || date > monthEnd) return;
             const dateString = formatDateLocal(date);
-            if (debt.plannedCompletions?.[dateString] || debt.skippedPlannedOccurrences?.[dateString]) return;
+            if (debt.plannedCompletions?.[dateString] ||
+                (!includeSkipped && debt.skippedPlannedOccurrences?.[dateString])) return;
             occurrences.push({
                 date: dateString,
+                isSkipped: Boolean(debt.skippedPlannedOccurrences?.[dateString]),
                 event: {
                     id: `debt-${debt.id}-${number}`,
                     title: debt.purpose || debt.name || 'Debt payment',
@@ -254,7 +256,7 @@ function plannerCategoryTypeForEvent(type) {
     return type === 'income' ? 'income' : 'spending';
 }
 
-function plannerGetUpcomingOccurrences(events, fromDate, toDate) {
+function plannerGetUpcomingOccurrences(events, fromDate, toDate, includeSkipped = false) {
     const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
     const end = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
     const fromStr = formatDateLocal(start);
@@ -266,9 +268,16 @@ function plannerGetUpcomingOccurrences(events, fromDate, toDate) {
         months.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
         cursor.setMonth(cursor.getMonth() + 1);
     }
-    return months.flatMap(({ year, month }) => plannerGetMonthOccurrences(events, year, month))
+    return months.flatMap(({ year, month }) => plannerGetMonthOccurrences(events, year, month, includeSkipped))
         .filter(({ date }) => date >= fromStr && date <= toStr)
         .sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function plannerGetUpcomingWidgetRange(today = new Date()) {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const end = new Date(start);
+    end.setDate(end.getDate() + 2);
+    return { start, end };
 }
 
 function plannerGetTotals(occurrences) {
@@ -1113,28 +1122,36 @@ function plannerGetCompletion(event, date) {
     return event.completedOccurrences?.[date] || null;
 }
 
-function plannerOpenConfirmation(date) {
-    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
-    if (!occurrences.length) return;
+function plannerIsOccurrenceDone(occurrence) {
+    return Boolean(occurrence.isSkipped || plannerGetCompletion(occurrence.event, occurrence.date));
+}
 
-    plannerPendingConfirmation = { date, occurrences };
+function plannerRenderConfirmationDetails() {
+    if (!plannerPendingConfirmation) return;
+    const { date, occurrences } = plannerPendingConfirmation;
     const dateLabel = parseDateLocal(date).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
         year: 'numeric'
     });
     document.getElementById('planned-confirm-title').textContent = occurrences.length > 1
-        ? `Confirm ${occurrences.length} transactions`
-        : 'Confirm transaction';
+        ? `Review ${occurrences.length} transactions`
+        : 'Review transaction';
     document.getElementById('planned-confirm-details').innerHTML = `
       <p class="planned-confirm-date">${plannerEscape(dateLabel)}</p>
-      ${occurrences.map(({ event }) => `
+      ${occurrences.map((occurrence, index) => {
+        const { event } = occurrence;
+        const isSkipped = occurrence.isSkipped;
+        const isCompleted = !isSkipped && Boolean(plannerGetCompletion(event, date));
+        return `
       <article class="planned-confirm-item">
         <div class="planned-confirm-item-heading">
           <strong>${plannerEscape(event.title || event.category || 'Planned transaction')}</strong>
-          <span>${plannerEscape(plannerIsSavingsMode(event)
-            ? (event.type === 'expense' ? 'Savings withdrawal' : 'Savings deposit')
-            : plannerFormatEventType(event.type))}</span>
+          <span>${plannerEscape(isSkipped ? 'Skipped' : isCompleted ? 'Confirmed' : (
+            plannerIsSavingsMode(event)
+                ? (event.type === 'expense' ? 'Savings withdrawal' : 'Savings deposit')
+                : plannerFormatEventType(event.type)
+          ))}</span>
         </div>
         <dl>
           <div><dt>Amount</dt><dd data-privacy-value>$${formatCurrency(Number(event.amount) || 0)}</dd></div>
@@ -1152,9 +1169,28 @@ function plannerOpenConfirmation(date) {
             : ''}
           ` : ''}
         </dl>
+        ${plannerIsOccurrenceDone(occurrence) ? '' : `
+        <div class="planned-confirm-item-actions">
+          <button type="button" class="btn btn-primary" data-confirm-occurrence-action="confirm" data-occurrence-index="${index}">
+            <i class="fas fa-check" aria-hidden="true"></i> Confirm
+          </button>
+          <button type="button" class="btn btn-outline upcoming-action-skip" data-confirm-occurrence-action="skip" data-occurrence-index="${index}">
+            <i class="fas fa-forward" aria-hidden="true"></i> Skip
+          </button>
+        </div>
+        `}
       </article>
-      `).join('')}
+      `;
+      }).join('')}
     `;
+}
+
+function plannerOpenConfirmation(date) {
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+    if (!occurrences.length) return;
+
+    plannerPendingConfirmation = { date, occurrences };
+    plannerRenderConfirmationDetails();
 
     const modal = document.getElementById('planned-confirm-modal');
     plannerConfirmationReturnFocus = document.activeElement;
@@ -1304,53 +1340,45 @@ async function plannerCreateConfirmedOccurrence(occurrence, date) {
     return completion;
 }
 
-async function plannerConfirmUpcoming() {
-    if (!plannerPendingConfirmation) return;
-    const submitButton = document.getElementById('planned-confirm-submit');
-    const { date, occurrences } = plannerPendingConfirmation;
-    submitButton.disabled = true;
-    const completed = [];
+async function plannerConfirmUpcoming(occurrence) {
+    if (!plannerPendingConfirmation || !occurrence || plannerIsOccurrenceDone(occurrence)) return;
+    const { date } = plannerPendingConfirmation;
+    const actionButton = document.querySelector(
+        `[data-confirm-occurrence-action="confirm"][data-occurrence-index="${plannerPendingConfirmation.occurrences.indexOf(occurrence)}"]`
+    );
+    if (actionButton) actionButton.disabled = true;
     try {
-        for (const occurrence of occurrences) {
-            if (plannerGetCompletion(occurrence.event, date)) continue;
-            const completion = await plannerCreateConfirmedOccurrence(occurrence, date);
-            completed.push({ occurrence, completion });
+        const completion = await plannerCreateConfirmedOccurrence(occurrence, date);
+        if (completion.kind === 'debt') {
+            occurrence.event.isDebtPaid = true;
+            occurrence.event.isPlannedCompletion = true;
+            occurrence.event.paymentId = completion.paymentId;
         }
-        plannerCloseConfirmation();
         await refreshData();
         await renderPlanner();
         showToast('Planned transaction confirmed.', 'success');
     } catch (error) {
-        for (const { occurrence, completion } of completed.reverse()) {
-            try {
-                if (completion.kind === 'debt') {
-                    await debtUndoPlannedPayment(completion.debtId, completion.paymentId);
-                } else if (completion.kind === 'savings') {
-                    await remove(STORE_SAVINGS_TRANSACTIONS, completion.transactionId);
-                    if (completion.recordId) await remove(STORE_RECORDS, completion.recordId);
-                    delete occurrence.event.completedOccurrences[date];
-                    await updateRecord(STORE_PLANNED_EVENTS, occurrence.event);
-                } else {
-                    await remove(STORE_RECORDS, completion.recordId);
-                    delete occurrence.event.completedOccurrences[date];
-                    await updateRecord(STORE_PLANNED_EVENTS, occurrence.event);
-                }
-            } catch (rollbackError) {
-                console.error('Could not roll back a partially confirmed planned transaction:', rollbackError);
-            }
-        }
         console.error('Failed to confirm planned transaction:', error);
         showToast(`Could not confirm planned transaction: ${error.message}`, 'error');
     } finally {
-        submitButton.disabled = false;
         await renderUpcomingWidget();
+        if (plannerPendingConfirmation) {
+            plannerRenderConfirmationDetails();
+            if (plannerPendingConfirmation.occurrences.every(plannerIsOccurrenceDone)) {
+                plannerCloseConfirmation();
+            }
+        }
     }
 }
 
-async function plannerUndoUpcoming(date) {
-    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+async function plannerUndoUpcoming(date, selectedOccurrence = null) {
+    const occurrences = selectedOccurrence
+        ? [selectedOccurrence]
+        : plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
     const completed = occurrences.filter(({ event }) => plannerGetCompletion(event, date));
-    if (!completed.length || !await showConfirm('Undo the recorded transactions for this planned date?')) return;
+    if (!completed.length || !await showConfirm(
+        `Undo ${completed.length === 1 ? 'this recorded transaction' : 'the recorded transactions for this planned date'}?`
+    )) return;
     try {
         for (const { event } of completed) {
             const completion = plannerGetCompletion(event, date);
@@ -1384,8 +1412,10 @@ async function plannerUndoUpcoming(date) {
     }
 }
 
-async function plannerSkipUpcoming(date) {
-    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+async function plannerSkipUpcoming(date, selectedOccurrence = null) {
+    const occurrences = selectedOccurrence
+        ? [selectedOccurrence]
+        : plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
     const pending = occurrences.filter(({ event }) => !plannerGetCompletion(event, date));
     if (!pending.length || !await showConfirm(
         `Skip ${pending.length === 1 ? 'this planned transaction' : `${pending.length} planned transactions`} for this date? Future recurring occurrences will remain scheduled.`
@@ -1426,6 +1456,9 @@ async function plannerSkipUpcoming(date) {
                 updatedItems.push({ store: STORE_PLANNED_EVENTS, original });
             }
         }
+        pending.forEach(occurrence => {
+            occurrence.isSkipped = true;
+        });
         await refreshData();
         await renderPlanner();
         showToast('Planned event skipped.', 'success');
@@ -1441,6 +1474,12 @@ async function plannerSkipUpcoming(date) {
         showToast(`Could not skip the planned event: ${error.message}`, 'error');
     } finally {
         await renderUpcomingWidget();
+        if (plannerPendingConfirmation) {
+            plannerRenderConfirmationDetails();
+            if (plannerPendingConfirmation.occurrences.every(plannerIsOccurrenceDone)) {
+                plannerCloseConfirmation();
+            }
+        }
     }
 }
 
@@ -1505,17 +1544,31 @@ function plannerInit() {
         const action = event.target.closest('[data-planned-action]');
         if (!action) return;
         const date = action.getAttribute('data-date');
+        const occurrence = plannerUpcomingOccurrences[Number(action.getAttribute('data-occurrence-index'))];
         if (action.getAttribute('data-planned-action') === 'confirm') {
             plannerOpenConfirmation(date);
         } else if (action.getAttribute('data-planned-action') === 'undo') {
-            await plannerUndoUpcoming(date);
+            await plannerUndoUpcoming(date, occurrence);
         } else if (action.getAttribute('data-planned-action') === 'skip') {
-            await plannerSkipUpcoming(date);
+            await plannerSkipUpcoming(date, occurrence);
+        }
+    });
+    document.getElementById('planned-confirm-details').addEventListener('click', async event => {
+        if (!(event.target instanceof Element) || !plannerPendingConfirmation) return;
+        const action = event.target.closest('[data-confirm-occurrence-action]');
+        if (!action) return;
+        const occurrence = plannerPendingConfirmation.occurrences[
+            Number(action.getAttribute('data-occurrence-index'))
+        ];
+        if (!occurrence) return;
+        if (action.getAttribute('data-confirm-occurrence-action') === 'confirm') {
+            await plannerConfirmUpcoming(occurrence);
+        } else if (action.getAttribute('data-confirm-occurrence-action') === 'skip') {
+            await plannerSkipUpcoming(plannerPendingConfirmation.date, occurrence);
         }
     });
     document.getElementById('planned-confirm-cancel').addEventListener('click', plannerCloseConfirmation);
     document.getElementById('planned-confirm-close').addEventListener('click', plannerCloseConfirmation);
-    document.getElementById('planned-confirm-submit').addEventListener('click', plannerConfirmUpcoming);
     confirmationModal.addEventListener('click', event => {
         if (event.target === confirmationModal) plannerCloseConfirmation();
     });
