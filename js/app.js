@@ -9772,13 +9772,15 @@ async function renderUpcomingWidget() {
         return;
     }
 
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const horizon = new Date(today.getFullYear(), today.getMonth() + 2, today.getDate());
+    const { start: today, end: horizon } = plannerGetUpcomingWidgetRange();
     const upcoming = (typeof plannerGetUpcomingOccurrences === 'function'
-        ? plannerGetUpcomingOccurrences(plannedEvents, today, horizon)
+        ? plannerGetUpcomingOccurrences(plannedEvents, today, horizon, true)
         : [])
-        .sort((left, right) => left.date.localeCompare(right.date));
+        .sort((left, right) =>
+            Number(Boolean(left.isSkipped || plannerGetCompletion(left.event, left.date))) -
+                Number(Boolean(right.isSkipped || plannerGetCompletion(right.event, right.date))) ||
+            left.date.localeCompare(right.date)
+        );
     plannerUpcomingOccurrences = upcoming;
 
     if (upcoming.length === 0) {
@@ -9788,14 +9790,21 @@ async function renderUpcomingWidget() {
 
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
-
-    const groups = new Map();
-    upcoming.forEach(occurrence => {
-        if (!groups.has(occurrence.date)) groups.set(occurrence.date, []);
-        groups.get(occurrence.date).push(occurrence);
-    });
+    let hasRenderedDoneDivider = false;
     listContainer.innerHTML = '';
-    Array.from(groups.entries()).slice(0, 5).forEach(([date, occurrences]) => {
+    upcoming.forEach((occurrence, index) => {
+        const { date, event } = occurrence;
+        const isCompleted = Boolean(plannerGetCompletion(event, date));
+        const isSkipped = Boolean(occurrence.isSkipped);
+        const isDone = isCompleted || isSkipped;
+        if (isDone && !hasRenderedDoneDivider) {
+            const divider = document.createElement('div');
+            divider.className = 'upcoming-completed-divider';
+            divider.setAttribute('aria-label', 'Completed and skipped transactions');
+            divider.innerHTML = '<span>Done</span>';
+            listContainer.appendChild(divider);
+            hasRenderedDoneDivider = true;
+        }
         const dateObj = parseDateLocal(date);
         const isToday = dateObj.toDateString() === today.toDateString();
         const isTomorrow = dateObj.toDateString() === tomorrow.toDateString();
@@ -9809,36 +9818,17 @@ async function renderUpcomingWidget() {
             dateLabel = `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
         }
 
-        const getFlowType = event => {
-            const mainBalanceType = typeof plannerGetMainBalanceType === 'function'
-                ? plannerGetMainBalanceType(event)
-                : null;
-            return mainBalanceType || (event.type === 'income' || event.type === 'savings' ? 'income' : 'expense');
-        };
-        const income = occurrences
-            .filter(({ event }) => getFlowType(event) === 'income')
-            .reduce((total, { event }) => total + (Number(event.amount) || 0), 0);
-        const expenses = occurrences
-            .filter(({ event }) => getFlowType(event) === 'expense')
-            .reduce((total, { event }) => total + (Number(event.amount) || 0), 0);
-        const allCompleted = occurrences.every(({ event }) =>
-            typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date));
-        const hasCompleted = occurrences.some(({ event }) =>
-            typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date));
-        const hasPending = occurrences.some(({ event }) =>
-            !(typeof plannerGetCompletion === 'function' && plannerGetCompletion(event, date)));
-        const amountLabel = income && expenses
-            ? `<span class="currency-sign positive" data-privacy-value>+$${formatCurrency(income)}</span><span class="currency-sign negative" data-privacy-value> −$${formatCurrency(expenses)}</span>`
-            : income
-                ? `<span class="currency-sign positive" data-privacy-value>+$${formatCurrency(income)}</span>`
-                : `<span class="currency-sign negative" data-privacy-value>−$${formatCurrency(expenses)}</span>`;
-        const itemNames = occurrences.map(({ event }) =>
-            event.title || event.category || (event.type === 'income' ? 'Income' : 'Spending'));
-        const itemLabel = itemNames.length > 1
-            ? `${itemNames[0]} +${itemNames.length - 1}`
-            : itemNames[0];
+        const flowType = typeof plannerGetMainBalanceType === 'function'
+            ? plannerGetMainBalanceType(event)
+            : null;
+        const isIncome = flowType
+            ? flowType === 'income'
+            : event.type === 'income' || event.type === 'savings';
+        const amountLabel = `<span class="currency-sign ${isIncome ? 'positive' : 'negative'}" data-privacy-value>${isIncome ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}</span>`;
+        const itemLabel = event.title || event.category ||
+            (event.type === 'income' ? 'Income' : 'Spending');
         const item = document.createElement('div');
-        item.className = 'upcoming-item';
+        item.className = `upcoming-item${isDone ? ' upcoming-item-done' : ''}`;
         item.innerHTML = `
             <span class="upcoming-date">${dateLabel}</span>
             <span class="upcoming-info">
@@ -9847,20 +9837,22 @@ async function renderUpcomingWidget() {
               <span class="upcoming-amount">${amountLabel}</span>
             </span>
             <span class="upcoming-actions">
-              <button type="button" class="btn btn-primary upcoming-action-mark" data-planned-action="confirm" data-date="${date}" aria-label="Mark ${occurrences.length} planned transaction${occurrences.length === 1 ? '' : 's'}" ${allCompleted ? 'disabled' : ''}>
-                <i class="fas fa-check" aria-hidden="true"></i><span class="upcoming-action-label">Mark</span>
-              </button>
-              <button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-date="${date}" aria-label="Undo transactions for ${date}" ${hasCompleted ? '' : 'disabled'}>
-                <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
-              </button>
-              <button type="button" class="btn btn-outline upcoming-action-skip" data-planned-action="skip" data-date="${date}" aria-label="Skip planned transactions for ${date}" ${hasPending ? '' : 'disabled'}>
-                <i class="fas fa-forward" aria-hidden="true"></i><span class="upcoming-action-label">Skip</span>
-              </button>
+              ${isDone
+                ? `<span class="upcoming-status">${isSkipped ? 'Skipped' : 'Confirmed'}</span>
+                   ${isCompleted ? `<button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-occurrence-index="${index}" data-date="${date}" aria-label="Undo ${plannerEscape(itemLabel)}">
+                     <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
+                   </button>` : ''}`
+                : `<button type="button" class="btn btn-primary upcoming-action-mark" data-planned-action="confirm" data-date="${date}" aria-label="Review planned transactions for ${date}">
+                     <i class="fas fa-check" aria-hidden="true"></i><span class="upcoming-action-label">Review</span>
+                   </button>
+                   <button type="button" class="btn btn-outline upcoming-action-skip" data-planned-action="skip" data-occurrence-index="${index}" data-date="${date}" aria-label="Skip ${plannerEscape(itemLabel)}">
+                     <i class="fas fa-forward" aria-hidden="true"></i><span class="upcoming-action-label">Skip</span>
+                   </button>`}
             </span>
         `;
         const title = item.querySelector('.upcoming-title');
         title.textContent = itemLabel;
-        title.title = itemNames.join(', ');
+        title.title = itemLabel;
         item.querySelector('.upcoming-calendar-date').textContent =
             `${String(dateObj.getDate()).padStart(2, '0')}/${String(dateObj.getMonth() + 1).padStart(2, '0')}`;
         listContainer.appendChild(item);

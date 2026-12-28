@@ -6621,6 +6621,34 @@ tr:last-child td {
   font-size: 0.875rem;
 }
 
+.upcoming-item-done {
+  opacity: 0.72;
+}
+
+.upcoming-completed-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0.35rem 0;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.upcoming-completed-divider::before,
+.upcoming-completed-divider::after {
+  flex: 1;
+  border-top: 1px dashed rgba(255, 255, 255, 0.48);
+  content: "";
+}
+
+.upcoming-status {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .upcoming-date {
   min-width: 70px;
   font-weight: 600;
@@ -6643,7 +6671,13 @@ tr:last-child td {
 }
 
 .upcoming-title {
-  display: none;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: white;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .upcoming-calendar-date {
@@ -6752,6 +6786,26 @@ tr:last-child td {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   background: #f8fafc;
+}
+
+.planned-confirm-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.planned-confirm-item-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+}
+
+.planned-confirm-item-actions .upcoming-action-skip {
+  color: #92400e;
+  border-color: rgba(180, 83, 9, 0.35);
+  background: rgba(245, 158, 11, 0.1);
 }
 
 .planned-confirm-item-heading {
