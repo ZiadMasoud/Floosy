@@ -263,13 +263,43 @@ async function run() {
         context.plannerTestApi.plannerGetTotals(expectedIncomeOccurrences).income,
         750
     );
-    assert.equal(
-        context.plannerTestApi.plannerGetUpcomingOccurrences(
+    assert.deepEqual(
+        Array.from(
+            context.plannerTestApi.plannerGetUpcomingOccurrences(
+                [],
+                new Date(2027, 0, 1),
+                new Date(2027, 0, 31)
+            ),
+            occurrence => occurrence.date
+        ),
+        ['2027-01-15', '2027-01-31']
+    );
+    context.plannerTestApi.setExpectedIncome(
+        [{
+            id: 103,
+            type: 'income',
+            date: '2027-01-03',
+            isProjected: true,
+            projectedSource: 'Upcoming paycheck',
+            amount: 500
+        }],
+        [{
+            id: 104,
+            source: 'Upcoming contract',
+            dayOfMonth: 2,
+            amount: 250
+        }]
+    );
+    const expectedIncomeWidgetRange = context.plannerTestApi.plannerGetUpcomingWidgetRange(
+        new Date(2027, 0, 1, 15)
+    );
+    assert.deepEqual(
+        Array.from(context.plannerTestApi.plannerGetUpcomingOccurrences(
             [],
-            new Date(2027, 0, 1),
-            new Date(2027, 0, 31)
-        ).length,
-        0
+            expectedIncomeWidgetRange.start,
+            expectedIncomeWidgetRange.end
+        ), occurrence => occurrence.date),
+        ['2027-01-02', '2027-01-03']
     );
     const eventToSkip = {
         id: 77,
@@ -329,7 +359,7 @@ async function run() {
     console.log('PASS Undo restores a skipped debt occurrence');
     console.log('PASS Widget range includes today and the following three days');
     console.log('PASS Skipped occurrences remain available to the widget');
-    console.log('PASS One-time and recurring expected income appear in planned cashflow with person and category');
+    console.log('PASS One-time and recurring expected income appear in planned cashflow and the widget range');
 }
 
 run().catch(error => {

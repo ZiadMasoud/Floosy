@@ -325,7 +325,7 @@ function plannerGetUpcomingOccurrences(events, fromDate, toDate, includeSkipped 
         cursor.setMonth(cursor.getMonth() + 1);
     }
     return months.flatMap(({ year, month }) =>
-        plannerGetMonthOccurrences(events, year, month, includeSkipped, false))
+        plannerGetMonthOccurrences(events, year, month, includeSkipped))
         .filter(({ date }) => date >= fromStr && date <= toStr)
         .sort((left, right) => left.date.localeCompare(right.date));
 }
@@ -1253,7 +1253,8 @@ function plannerRenderConfirmationDetails() {
 }
 
 function plannerOpenConfirmation(date) {
-    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence =>
+        occurrence.date === date && !occurrence.event.isExpectedIncomeProjection);
     if (!occurrences.length) return;
 
     plannerPendingConfirmation = { date, occurrences };

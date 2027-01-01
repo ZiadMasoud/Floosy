@@ -9766,9 +9766,11 @@ async function renderUpcomingWidget() {
 
     let plannedEvents = [];
     try {
-        [plannedEvents, plannerDebts] = await Promise.all([
+        [plannedEvents, plannerDebts, plannerRecords, plannerRecurringIncomeTemplates] = await Promise.all([
             getAll(STORE_PLANNED_EVENTS),
-            getAll(STORE_DEBTS)
+            getAll(STORE_DEBTS),
+            getAll(STORE_RECORDS),
+            getAll(STORE_RECURRING_INCOME)
         ]);
     } catch (error) {
         console.error('Failed to load planned events for widget:', error);
@@ -9854,6 +9856,7 @@ async function renderUpcomingWidget() {
             const isCompleted = Boolean(plannerGetCompletion(event, date));
             const isSkipped = Boolean(occurrence.isSkipped);
             const isDone = isCompleted || isSkipped;
+            const isExpectedIncome = Boolean(event.isExpectedIncomeProjection);
             const isIncome = getFlowType(event) === 'income';
             const amountLabel = `<span class="currency-sign ${isIncome ? 'positive' : 'negative'}" data-privacy-value>${isIncome ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}</span>`;
             const itemLabel = event.title || event.category ||
@@ -9866,7 +9869,9 @@ async function renderUpcomingWidget() {
                 <span class="upcoming-amount">${amountLabel}</span>
               </div>
               <span class="upcoming-actions">
-                ${isDone
+                ${isExpectedIncome
+                    ? '<span class="upcoming-status">Expected</span>'
+                    : isDone
                     ? `<span class="upcoming-status">${isSkipped ? 'Skipped' : 'Confirmed'}</span>
                        <button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-occurrence-index="${index}" data-date="${date}" aria-label="Undo ${plannerEscape(itemLabel)}">
                          <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
