@@ -335,6 +335,7 @@ let budgetCalendarSelectedMonth = null;
 const navLinks = document.querySelectorAll('.nav-links [data-tab]');
 const tabContents = document.querySelectorAll('.tab-content');
 const tabTitle = document.getElementById('tab-title');
+const debtsBetaHeader = document.getElementById('debts-beta-header');
 const debtsBetaNoticeModal = document.getElementById('debts-beta-notice-modal');
 const debtsBetaNoticeOkBtn = document.getElementById('debts-beta-notice-ok');
 const recordModal = document.getElementById('record-modal');
@@ -418,6 +419,7 @@ const upcomingIncomeSourceInput = document.getElementById('upcoming-income-sourc
 const upcomingIncomeDateInput = document.getElementById('upcoming-income-date');
 const upcomingIncomeAmountInput = document.getElementById('upcoming-income-amount');
 const upcomingIncomeCategorySelect = document.getElementById('upcoming-income-category');
+const upcomingIncomePersonSelect = document.getElementById('upcoming-income-person');
 const upcomingIncomeNotesInput = document.getElementById('upcoming-income-notes');
 const upcomingIncomeRecurringCheckbox = document.getElementById('upcoming-income-recurring');
 const cancelUpcomingIncomeBtn = document.getElementById('cancel-upcoming-income-modal');
@@ -2653,6 +2655,7 @@ async function switchTab(tabId) {
             tabNameBadgeUserInfo.style.display = 'none';
         }
     }
+    if (debtsBetaHeader) debtsBetaHeader.hidden = tabId !== 'debts';
 
     if (headerFiltersBtn) {
         headerFiltersBtn.style.display = tabId === 'analytics' ? '' : 'none';
@@ -2696,7 +2699,7 @@ async function switchTab(tabId) {
 }
 
 function openDebtsBetaNotice() {
-    if (!debtsBetaNoticeModal) return;
+    if (!debtsBetaNoticeModal || localStorage.getItem('floosy_debts_beta_notice_seen') === 'true') return;
     debtsBetaNoticeModal.classList.add('active');
     debtsBetaNoticeModal.setAttribute('aria-hidden', 'false');
     debtsBetaNoticeOkBtn?.focus();
@@ -2704,6 +2707,7 @@ function openDebtsBetaNotice() {
 
 function closeDebtsBetaNotice() {
     if (!debtsBetaNoticeModal) return;
+    localStorage.setItem('floosy_debts_beta_notice_seen', 'true');
     debtsBetaNoticeModal.classList.remove('active');
     debtsBetaNoticeModal.setAttribute('aria-hidden', 'true');
     document.getElementById('nav-more-toggle')?.focus();
@@ -9776,11 +9780,7 @@ async function renderUpcomingWidget() {
     const upcoming = (typeof plannerGetUpcomingOccurrences === 'function'
         ? plannerGetUpcomingOccurrences(plannedEvents, today, horizon, true)
         : [])
-        .sort((left, right) =>
-            Number(Boolean(left.isSkipped || plannerGetCompletion(left.event, left.date))) -
-                Number(Boolean(right.isSkipped || plannerGetCompletion(right.event, right.date))) ||
-            left.date.localeCompare(right.date)
-        );
+        .sort((left, right) => left.date.localeCompare(right.date));
     plannerUpcomingOccurrences = upcoming;
 
     if (upcoming.length === 0) {
@@ -9790,21 +9790,16 @@ async function renderUpcomingWidget() {
 
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
-    let hasRenderedDoneDivider = false;
     listContainer.innerHTML = '';
+    const groups = new Map();
     upcoming.forEach((occurrence, index) => {
-        const { date, event } = occurrence;
-        const isCompleted = Boolean(plannerGetCompletion(event, date));
-        const isSkipped = Boolean(occurrence.isSkipped);
-        const isDone = isCompleted || isSkipped;
-        if (isDone && !hasRenderedDoneDivider) {
-            const divider = document.createElement('div');
-            divider.className = 'upcoming-completed-divider';
-            divider.setAttribute('aria-label', 'Completed and skipped transactions');
-            divider.innerHTML = '<span>Done</span>';
-            listContainer.appendChild(divider);
-            hasRenderedDoneDivider = true;
-        }
+        if (!groups.has(occurrence.date)) groups.set(occurrence.date, []);
+        groups.get(occurrence.date).push({ occurrence, index });
+    });
+    const getFlowType = event => plannerGetMainBalanceType(event) ||
+        (event.type === 'income' || event.type === 'savings' ? 'income' : 'expense');
+
+    const renderDayGroup = (date, items) => {
         const dateObj = parseDateLocal(date);
         const isToday = dateObj.toDateString() === today.toDateString();
         const isTomorrow = dateObj.toDateString() === tomorrow.toDateString();
@@ -9818,45 +9813,107 @@ async function renderUpcomingWidget() {
             dateLabel = `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
         }
 
-        const flowType = typeof plannerGetMainBalanceType === 'function'
-            ? plannerGetMainBalanceType(event)
-            : null;
-        const isIncome = flowType
-            ? flowType === 'income'
-            : event.type === 'income' || event.type === 'savings';
-        const amountLabel = `<span class="currency-sign ${isIncome ? 'positive' : 'negative'}" data-privacy-value>${isIncome ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}</span>`;
-        const itemLabel = event.title || event.category ||
-            (event.type === 'income' ? 'Income' : 'Spending');
-        const item = document.createElement('div');
-        item.className = `upcoming-item${isDone ? ' upcoming-item-done' : ''}`;
-        item.innerHTML = `
-            <span class="upcoming-date">${dateLabel}</span>
-            <span class="upcoming-info">
-              <span class="upcoming-calendar-date"></span>
-              <span class="upcoming-title"></span>
-              <span class="upcoming-amount">${amountLabel}</span>
-            </span>
-            <span class="upcoming-actions">
-              ${isDone
-                ? `<span class="upcoming-status">${isSkipped ? 'Skipped' : 'Confirmed'}</span>
-                   ${isCompleted ? `<button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-occurrence-index="${index}" data-date="${date}" aria-label="Undo ${plannerEscape(itemLabel)}">
-                     <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
-                   </button>` : ''}`
-                : `<button type="button" class="btn btn-primary upcoming-action-mark" data-planned-action="confirm" data-date="${date}" aria-label="Review planned transactions for ${date}">
-                     <i class="fas fa-check" aria-hidden="true"></i><span class="upcoming-action-label">Review</span>
-                   </button>
-                   <button type="button" class="btn btn-outline upcoming-action-skip" data-planned-action="skip" data-occurrence-index="${index}" data-date="${date}" aria-label="Skip ${plannerEscape(itemLabel)}">
-                     <i class="fas fa-forward" aria-hidden="true"></i><span class="upcoming-action-label">Skip</span>
-                   </button>`}
-            </span>
+        const pending = items.filter(({ occurrence }) =>
+            !plannerGetCompletion(occurrence.event, date) && !occurrence.isSkipped);
+        const done = items.filter(({ occurrence }) =>
+            Boolean(plannerGetCompletion(occurrence.event, date) || occurrence.isSkipped));
+        const incomeTotal = items.reduce((total, { occurrence }) => {
+            return getFlowType(occurrence.event) === 'income'
+                ? total + (Number(occurrence.event.amount) || 0)
+                : total;
+        }, 0);
+        const expenseTotal = items.reduce((total, { occurrence }) => {
+            return getFlowType(occurrence.event) === 'expense'
+                ? total + (Number(occurrence.event.amount) || 0)
+                : total;
+        }, 0);
+        const totalsLabel = [
+            incomeTotal
+                ? `<span class="currency-sign positive" data-privacy-value>+$${formatCurrency(incomeTotal)}</span>`
+                : '',
+            expenseTotal
+                ? `<span class="currency-sign negative" data-privacy-value>−$${formatCurrency(expenseTotal)}</span>`
+                : ''
+        ].filter(Boolean).join('');
+        const group = document.createElement('section');
+        group.className = `upcoming-day-group${pending.length ? '' : ' upcoming-day-group-done'}`;
+        group.innerHTML = `
+          <header class="upcoming-day-header">
+            <div class="upcoming-day-heading">
+              <strong>${dateLabel}</strong>
+              <span>${String(dateObj.getDate()).padStart(2, '0')}/${String(dateObj.getMonth() + 1).padStart(2, '0')}</span>
+              <small>${items.length} ${items.length === 1 ? 'transaction' : 'transactions'}</small>
+            </div>
+            <div class="upcoming-day-totals">${totalsLabel}</div>
+          </header>
+          <div class="upcoming-day-events"></div>
         `;
-        const title = item.querySelector('.upcoming-title');
-        title.textContent = itemLabel;
-        title.title = itemLabel;
-        item.querySelector('.upcoming-calendar-date').textContent =
-            `${String(dateObj.getDate()).padStart(2, '0')}/${String(dateObj.getMonth() + 1).padStart(2, '0')}`;
-        listContainer.appendChild(item);
+        const eventList = group.querySelector('.upcoming-day-events');
+        const appendOccurrence = ({ occurrence, index }) => {
+            const { event } = occurrence;
+            const isCompleted = Boolean(plannerGetCompletion(event, date));
+            const isSkipped = Boolean(occurrence.isSkipped);
+            const isDone = isCompleted || isSkipped;
+            const isIncome = getFlowType(event) === 'income';
+            const amountLabel = `<span class="currency-sign ${isIncome ? 'positive' : 'negative'}" data-privacy-value>${isIncome ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}</span>`;
+            const itemLabel = event.title || event.category ||
+                (event.type === 'income' ? 'Income' : 'Spending');
+            const item = document.createElement('div');
+            item.className = `upcoming-item${isDone ? ' upcoming-item-done' : ''}`;
+            item.innerHTML = `
+              <div class="upcoming-item-content">
+                <span class="upcoming-title"></span>
+                <span class="upcoming-amount">${amountLabel}</span>
+              </div>
+              <span class="upcoming-actions">
+                ${isDone
+                    ? `<span class="upcoming-status">${isSkipped ? 'Skipped' : 'Confirmed'}</span>
+                       <button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-occurrence-index="${index}" data-date="${date}" aria-label="Undo ${plannerEscape(itemLabel)}">
+                         <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
+                       </button>`
+                    : `<button type="button" class="btn btn-primary upcoming-action-mark" data-planned-action="confirm" data-date="${date}" aria-label="Review planned transactions for ${date}">
+                         <i class="fas fa-check" aria-hidden="true"></i><span class="upcoming-action-label">Review</span>
+                       </button>
+                       <button type="button" class="btn btn-outline upcoming-action-skip" data-planned-action="skip" data-occurrence-index="${index}" data-date="${date}" aria-label="Skip ${plannerEscape(itemLabel)}">
+                         <i class="fas fa-forward" aria-hidden="true"></i><span class="upcoming-action-label">Skip</span>
+                       </button>`}
+              </span>
+            `;
+            const title = item.querySelector('.upcoming-title');
+            title.textContent = itemLabel;
+            title.title = itemLabel;
+            eventList.appendChild(item);
+        };
+        pending.forEach(appendOccurrence);
+        if (pending.length && done.length) {
+            const divider = document.createElement('div');
+            divider.className = 'upcoming-group-done-divider';
+            divider.innerHTML = '<span>Done</span>';
+            eventList.appendChild(divider);
+        }
+        done.forEach(appendOccurrence);
+        return group;
+    };
+
+    const upcomingGroups = [];
+    const doneGroups = [];
+    groups.forEach((items, date) => {
+        if (items.some(({ occurrence }) =>
+            !plannerGetCompletion(occurrence.event, date) && !occurrence.isSkipped)) {
+            upcomingGroups.push([date, items]);
+        } else {
+            doneGroups.push([date, items]);
+        }
     });
+    upcomingGroups.forEach(([date, items]) => listContainer.appendChild(renderDayGroup(date, items)));
+    if (doneGroups.length) {
+        const divider = document.createElement('div');
+        divider.className = 'upcoming-completed-divider';
+        divider.setAttribute('aria-label', 'Completed and skipped transactions');
+        divider.innerHTML = '<span>Done</span>';
+        listContainer.appendChild(divider);
+        doneGroups.forEach(([date, items]) => listContainer.appendChild(renderDayGroup(date, items)));
+    }
 }
 
 function renderMonthCountdown() {
@@ -9941,6 +9998,7 @@ function buildBudgetCalendarItems(year, month) {
             name: template.source || template.category || 'Recurring income',
             source: template.source || '',
             category: template.category || '',
+            person: template.person || '',
             amount: parseFloat(template.amount) || 0,
             receivedAmount: receivedRecord ? parseFloat(receivedRecord.amount) || 0 : null,
             type: 'income',
@@ -9988,6 +10046,7 @@ function buildBudgetCalendarItems(year, month) {
                 name: record.projectedSource || record.item || record.category || 'Expected income',
                 source: record.projectedSource || record.item || '',
                 category: record.category || '',
+                person: record.person || '',
                 amount: parseFloat(record.amount) || 0,
                 type: 'income',
                 frequency: 'once',
@@ -10010,6 +10069,7 @@ function buildBudgetCalendarItems(year, month) {
                 name: record.projectedSource || record.item || record.category || 'Expected income',
                 source: record.projectedSource || record.item || '',
                 category: record.category || '',
+                person: record.person || '',
                 amount: parseFloat(record.amount) || 0,
                 receivedAmount: parseFloat(record.amount) || 0,
                 type: 'income',
@@ -10169,8 +10229,28 @@ function openUpcomingIncomeModal() {
     const incomeCategories = categories.filter(c => c.type === 'income');
     upcomingIncomeCategorySelect.innerHTML = '<option value="">Select Category</option>' +
         incomeCategories.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+    populateUpcomingIncomePeople();
 
     upcomingIncomeModal.classList.add('active');
+}
+
+function populateUpcomingIncomePeople(selectedPerson = '') {
+    if (!upcomingIncomePersonSelect) return;
+    upcomingIncomePersonSelect.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select Person (Optional)';
+    upcomingIncomePersonSelect.appendChild(placeholder);
+    (Array.isArray(people) ? people : [])
+        .slice()
+        .sort((left, right) => compareStringsAlphabetically(left.name, right.name))
+        .forEach(person => {
+            const option = document.createElement('option');
+            option.value = person.name;
+            option.textContent = person.name;
+            upcomingIncomePersonSelect.appendChild(option);
+        });
+    upcomingIncomePersonSelect.value = selectedPerson;
 }
 
 function closeUpcomingIncomeModal() {
@@ -10184,6 +10264,7 @@ async function handleUpcomingIncomeSubmit(e) {
     const dayOfMonth = parseInt(upcomingIncomeDateInput.value);
     const amount = parseFloat(upcomingIncomeAmountInput.value);
     const category = upcomingIncomeCategorySelect.value;
+    const person = upcomingIncomePersonSelect?.value || '';
     const notes = upcomingIncomeNotesInput.value.trim();
     const isRecurring = upcomingIncomeRecurringCheckbox?.checked || false;
     const id = document.getElementById('upcoming-income-edit-id')?.value;
@@ -10212,11 +10293,16 @@ async function handleUpcomingIncomeSubmit(e) {
     try {
         if (isRecurring) {
             // Save as recurring income template
+            const existingTemplate = isRecurringEditId
+                ? recurringIncomeTemplates.find(template => String(template.id) === String(parseInt(isRecurringEditId)))
+                : null;
             const templateData = {
+                ...(existingTemplate || {}),
                 source: source,
                 dayOfMonth: dayOfMonth,
                 amount: amount,
                 category: category,
+                person: person,
                 notes: notes,
                 createdAt: new Date().toISOString()
             };
@@ -10232,10 +10318,12 @@ async function handleUpcomingIncomeSubmit(e) {
         } else {
             // Save as one-time expected income record with a future date based on dayOfMonth
             const now = new Date();
-            let targetDate = new Date(now.getFullYear(), now.getMonth(), dayOfMonth);
+            const buildTargetDate = (year, month) =>
+                new Date(year, month, Math.min(dayOfMonth, new Date(year, month + 1, 0).getDate()));
+            let targetDate = buildTargetDate(now.getFullYear(), now.getMonth());
             // If that day has already passed this month, schedule for next month
             if (targetDate <= now) {
-                targetDate = new Date(now.getFullYear(), now.getMonth() + 1, dayOfMonth);
+                targetDate = buildTargetDate(now.getFullYear(), now.getMonth() + 1);
             }
             const dateStr = formatDateLocal(targetDate);
 
@@ -10244,9 +10332,9 @@ async function handleUpcomingIncomeSubmit(e) {
                 type: 'income',
                 date: dateStr,
                 timestamp: Date.now(),
-                item: '',
+                item: source,
                 category: category,
-                person: '',
+                person: person,
                 amount: amount,
                 quantity: '1',
                 notes: notes ? `Expected Income: ${source}. ${notes}` : `Expected Income: ${source}`,
@@ -10266,6 +10354,7 @@ async function handleUpcomingIncomeSubmit(e) {
         closeUpcomingIncomeModal();
         await refreshData();
         renderBudget();
+        if (typeof renderPlanner === 'function') await renderPlanner();
     } catch (error) {
         console.error('Error saving upcoming income:', error);
         showToast('Error saving expected income: ' + error.message, 'error');
@@ -10285,6 +10374,7 @@ function editUpcomingIncome(id, isRecurring = false) {
         upcomingIncomeDateInput.value = template.dayOfMonth;
         upcomingIncomeAmountInput.value = template.amount;
         upcomingIncomeNotesInput.value = template.notes || '';
+        populateUpcomingIncomePeople(template.person || '');
 
         // Check the recurring checkbox
         if (upcomingIncomeRecurringCheckbox) {
@@ -10325,6 +10415,7 @@ function editUpcomingIncome(id, isRecurring = false) {
         upcomingIncomeDateInput.value = recordDate.getDate();
         upcomingIncomeAmountInput.value = record.amount;
         upcomingIncomeNotesInput.value = record.notes?.replace(`Expected Income: ${record.projectedSource}. `, '')?.replace(`Expected Income: ${record.projectedSource}`, '') || '';
+        populateUpcomingIncomePeople(record.person || '');
 
         // Uncheck the recurring checkbox
         if (upcomingIncomeRecurringCheckbox) {
@@ -10374,6 +10465,7 @@ async function deleteUpcomingIncome(id, isRecurring = false) {
             }
             await refreshData();
             renderBudget();
+            if (typeof renderPlanner === 'function') await renderPlanner();
         } catch (error) {
             console.error('Error deleting upcoming income:', error);
             showToast('Error deleting expected income: ' + error.message, 'error');
@@ -10497,7 +10589,7 @@ function showUpcomingIncomeDetails(id, isRecurring = false) {
 
 // Function to collect/mark income as received (creates actual income record)
 async function collectIncome(id, isRecurring = false, occurrenceDate) {
-    let source, amount, category, notes, templateId;
+    let source, amount, category, person, notes, templateId;
 
     if (isRecurring) {
         // Extract numeric ID from possible "1_next" format
@@ -10507,6 +10599,7 @@ async function collectIncome(id, isRecurring = false, occurrenceDate) {
         source = template.source;
         amount = parseFloat(template.amount) || 0;
         category = template.category;
+        person = template.person || '';
         notes = template.notes;
         templateId = numericId;
     } else {
@@ -10515,6 +10608,7 @@ async function collectIncome(id, isRecurring = false, occurrenceDate) {
         source = record.projectedSource || record.item || record.category;
         amount = parseFloat(record.amount) || 0;
         category = record.category;
+        person = record.person || '';
         notes = record.notes;
         templateId = null;
     }
@@ -10525,6 +10619,7 @@ async function collectIncome(id, isRecurring = false, occurrenceDate) {
         source,
         amount,
         category,
+        person,
         notes,
         templateId,
         occurrenceDate
@@ -10578,7 +10673,7 @@ async function processIncomeCollection() {
         return;
     }
 
-    const { id, isRecurring, source, amount, category, notes, templateId, occurrenceDate } = currentIncomeCollection;
+    const { id, isRecurring, source, amount, category, person, notes, templateId, occurrenceDate } = currentIncomeCollection;
     const todayDate = formatDateLocal(new Date());
     const expectedDate = occurrenceDate || todayDate;
 
@@ -10593,7 +10688,7 @@ async function processIncomeCollection() {
                 timestamp: Date.now(),
                 item: '',
                 category: category,
-                person: '',
+                person,
                 amount: receivedAmount,
                 quantity: '1',
                 notes: notes ? `Received recurring income: ${source}. ${notes}` : `Received recurring income: ${source}`,

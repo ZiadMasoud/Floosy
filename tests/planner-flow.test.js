@@ -8,6 +8,7 @@ async function run() {
     const records = [];
     const plannedEvents = [];
     const debts = [];
+    const recurringIncomeTemplates = [];
     let nextId = 1;
     const context = vm.createContext({
         console,
@@ -28,6 +29,7 @@ async function run() {
         savingsAccounts: [{ id: 7, name: 'Test savings' }],
         STORE_RECORDS: 'records',
         STORE_SAVINGS_TRANSACTIONS: 'savingsTransactions',
+        STORE_RECURRING_INCOME: 'recurringIncome',
         STORE_PLANNED_EVENTS: 'plannedEvents',
         STORE_DEBTS: 'debts',
         add: async (storeName, data) => {
@@ -35,7 +37,9 @@ async function run() {
                 ? records
                 : storeName === 'savingsTransactions'
                     ? savingsTransactions
-                    : plannedEvents;
+                    : storeName === 'debts'
+                        ? debts
+                        : plannedEvents;
             const id = nextId++;
             store.push({ ...data, id });
             return id;
@@ -45,13 +49,19 @@ async function run() {
                 ? records
                 : storeName === 'savingsTransactions'
                     ? savingsTransactions
-                    : plannedEvents;
+                    : storeName === 'debts'
+                        ? debts
+                        : plannedEvents;
             const existingIndex = store.findIndex(item => item.id === data.id);
             if (existingIndex >= 0) store[existingIndex] = { ...data };
             else store.push({ ...data });
             return data.id;
         },
-        getAll: async storeName => storeName === 'plannedEvents' ? plannedEvents : debts,
+        getAll: async storeName => storeName === 'plannedEvents'
+            ? plannedEvents
+            : storeName === 'recurringIncome'
+                ? recurringIncomeTemplates
+                : debts,
         remove: async () => {},
         showConfirm: async () => true,
         showToast() {},
@@ -61,7 +71,7 @@ async function run() {
     });
     const plannerPath = path.resolve(__dirname, '..', 'js', 'planner.js');
     const source = fs.readFileSync(plannerPath, 'utf8') +
-        '\nglobalThis.plannerTestApi = { plannerCreateConfirmedOccurrence, plannerGetOccurrences, plannerGetUpcomingOccurrences, plannerGetUpcomingWidgetRange, plannerNextMonthlyStartDate, plannerGetMainBalanceType, plannerGetTotals, plannerSkipUpcoming, setUpcoming: value => plannerUpcomingOccurrences = value };';
+        '\nglobalThis.plannerTestApi = { plannerCreateConfirmedOccurrence, plannerGetOccurrences, plannerGetMonthOccurrences, plannerGetUpcomingOccurrences, plannerGetUpcomingWidgetRange, plannerNextMonthlyStartDate, plannerGetMainBalanceType, plannerGetTotals, plannerSkipUpcoming, plannerUndoUpcoming, setUpcoming: value => plannerUpcomingOccurrences = value, setExpectedIncome: (records, templates) => { plannerRecords = records; plannerRecurringIncomeTemplates = templates; } };';
     vm.runInContext(source, context, { filename: plannerPath });
     const { plannerCreateConfirmedOccurrence } = context.plannerTestApi;
 
@@ -195,19 +205,108 @@ async function run() {
     ]);
     const widgetRange = context.plannerTestApi.plannerGetUpcomingWidgetRange(new Date(2026, 11, 1, 15));
     assert.equal(context.formatDateLocal(widgetRange.start), '2026-12-01');
-    assert.equal(context.formatDateLocal(widgetRange.end), '2026-12-03');
+    assert.equal(context.formatDateLocal(widgetRange.end), '2026-12-04');
+    assert.deepEqual(
+        Array.from(
+            context.plannerTestApi.plannerGetUpcomingOccurrences(
+                [
+                    { startDate: '2026-12-01', frequency: 'once' },
+                    { startDate: '2026-12-04', frequency: 'once' },
+                    { startDate: '2026-12-05', frequency: 'once' }
+                ],
+                widgetRange.start,
+                widgetRange.end
+            ),
+            occurrence => occurrence.date
+        ),
+        ['2026-12-01', '2026-12-04']
+    );
+    context.plannerTestApi.setExpectedIncome(
+        [{
+            id: 101,
+            type: 'income',
+            date: '2027-01-15',
+            isProjected: true,
+            projectedSource: 'Expected paycheck',
+            amount: 500,
+            category: 'Salary',
+            person: 'Alex'
+        }],
+        [{
+            id: 102,
+            source: 'Monthly contract',
+            dayOfMonth: 31,
+            amount: 250,
+            category: 'Freelance',
+            person: 'Sam'
+        }]
+    );
+    const expectedIncomeOccurrences = context.plannerTestApi.plannerGetMonthOccurrences(
+        [],
+        2027,
+        1
+    );
+    assert.deepEqual(
+        Array.from(expectedIncomeOccurrences, occurrence => [
+            occurrence.date,
+            occurrence.event.title,
+            occurrence.event.category,
+            occurrence.event.person,
+            occurrence.event.isExpectedIncomeProjection
+        ]),
+        [
+            ['2027-01-15', 'Expected paycheck', 'Salary', 'Alex', true],
+            ['2027-01-31', 'Monthly contract', 'Freelance', 'Sam', true]
+        ]
+    );
+    assert.equal(
+        context.plannerTestApi.plannerGetTotals(expectedIncomeOccurrences).income,
+        750
+    );
+    assert.equal(
+        context.plannerTestApi.plannerGetUpcomingOccurrences(
+            [],
+            new Date(2027, 0, 1),
+            new Date(2027, 0, 31)
+        ).length,
+        0
+    );
     const eventToSkip = {
         id: 77,
         frequency: 'weekly',
         startDate: '2026-12-01'
     };
     plannedEvents.push({ ...eventToSkip });
-    context.plannerTestApi.setUpcoming([{ date: '2026-12-08', event: eventToSkip }]);
+    const skippedOccurrence = { date: '2026-12-08', event: eventToSkip };
+    context.plannerTestApi.setUpcoming([skippedOccurrence]);
     await context.plannerTestApi.plannerSkipUpcoming('2026-12-08');
     assert.equal(
         plannedEvents.find(event => event.id === eventToSkip.id).skippedOccurrences['2026-12-08'],
         true
     );
+    await context.plannerTestApi.plannerUndoUpcoming('2026-12-08', skippedOccurrence);
+    assert.equal(
+        plannedEvents.find(event => event.id === eventToSkip.id).skippedOccurrences['2026-12-08'],
+        undefined
+    );
+    assert.equal(skippedOccurrence.isSkipped, false);
+
+    const debtToSkip = {
+        id: 88,
+        skippedPlannedOccurrences: {},
+        purpose: 'Test debt'
+    };
+    debts.push(debtToSkip);
+    const skippedDebtOccurrence = {
+        date: '2026-12-09',
+        event: { id: 'debt-88-1', debtId: debtToSkip.id, isDebtProjection: true }
+    };
+    context.plannerTestApi.setUpcoming([skippedDebtOccurrence]);
+    await context.plannerTestApi.plannerSkipUpcoming('2026-12-09');
+    assert.equal(debts[0].skippedPlannedOccurrences['2026-12-09'], true);
+    await context.plannerTestApi.plannerUndoUpcoming('2026-12-09', skippedDebtOccurrence);
+    assert.equal(debts[0].skippedPlannedOccurrences['2026-12-09'], undefined);
+    assert.equal(skippedDebtOccurrence.isSkipped, false);
     const balanceTotals = context.plannerTestApi.plannerGetTotals([
         { event: { entryMode: 'savings', type: 'income', incomeSource: 'current', amount: 200 } },
         { event: { entryMode: 'savings', type: 'income', incomeSource: 'external', amount: 50 } },
@@ -226,8 +325,11 @@ async function run() {
     console.log('PASS Savings-mode planned deposits affect the main balance only when funded by it');
     console.log('PASS Skipping a recurring occurrence leaves later dates scheduled');
     console.log('PASS Skipping a planned event stores the skipped occurrence');
-    console.log('PASS Widget range includes only today and the following two days');
+    console.log('PASS Undo restores a skipped planned event');
+    console.log('PASS Undo restores a skipped debt occurrence');
+    console.log('PASS Widget range includes today and the following three days');
     console.log('PASS Skipped occurrences remain available to the widget');
+    console.log('PASS One-time and recurring expected income appear in planned cashflow with person and category');
 }
 
 run().catch(error => {
