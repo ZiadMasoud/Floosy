@@ -236,11 +236,12 @@
     function makeCardItem(item, itemIndex, options, date, state) {
         const details = makeElement('article', 'monthly-calendar__card-item');
         const heading = makeElement('div', 'monthly-calendar__card-item-heading');
+        const amountTone = item.type === 'expense' ? 'expense' : 'income';
         heading.append(
             makeElement('strong', 'monthly-calendar__item-name', item.name || item.title || item.source || 'Untitled'),
             makeElement(
                 'strong',
-                'monthly-calendar__item-amount monthly-calendar__privacy-amount',
+                `monthly-calendar__item-amount monthly-calendar__item-amount--${amountTone} monthly-calendar__privacy-amount`,
                 `${item.type === 'expense' ? '−' : '+'}$${(options.formatCurrency || window.formatCurrency || (amount => Number(amount).toFixed(2)))(Number(item.amount) || 0)}`
             )
         );
@@ -251,6 +252,7 @@
                 ? ['Type', item.type === 'expense' ? 'Expense' : item.type === 'income' ? 'Income' : item.type]
                 : null,
             item.category ? ['Category', item.category] : null,
+            item.person ? ['Person', item.person] : null,
             item.source && item.source !== item.category ? ['Source', item.source] : null,
             ['Recurrence', item.recurrence || item.frequency || 'One time'],
             // options.showStatus === false

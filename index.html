@@ -20,7 +20,7 @@
   <!-- <link rel="stylesheet" href="css/style.css?v=55" /> -->
   <!-- <link rel="stylesheet" href="css/style.css?v=56" /> -->
   <!-- <link rel="stylesheet" href="css/style.css?v=57" /> -->
-  <link rel="stylesheet" href="css/style.css?v=69" />
+  <link rel="stylesheet" href="css/style.css?v=74" />
   <!-- <script src="https://cdn.jsdelivr.net/npm/chart.js"></script> -->
   <script src="vendor/chart.js"></script>
   <!-- <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" /> -->
@@ -94,6 +94,7 @@
       <!-- Floating User Info (outside hidden header) -->
       <div class="user-info" style="display: none;">
         <span id="tab-name-badge-userinfo">Analytics</span>
+        <span id="debts-beta-header" class="debts-beta-header" hidden>Beta</span>
         <span id="current-month-display">...</span>
         <button id="header-filters-btn" title="Filters" class="btn-icon header-filters-btn">
           <i class="fas fa-filter"></i>
@@ -2032,6 +2033,12 @@
               </select>
             </div>
             <div class="form-group">
+              <label for="upcoming-income-person">Person (Optional)</label>
+              <select id="upcoming-income-person">
+                <option value="">Select Person (Optional)</option>
+              </select>
+            </div>
+            <div class="form-group">
               <label>Notes (Optional)</label>
               <textarea id="upcoming-income-notes" rows="2" placeholder="Additional details..."></textarea>
             </div>
@@ -2689,11 +2696,11 @@
   <!-- <script src="js/db.js?v=5"></script> -->
   <script src="js/db.js?v=6"></script>
   <!-- <script src="js/monthly-calendar.js?v=3"></script> -->
-  <script src="js/monthly-calendar.js?v=4"></script>
+  <script src="js/monthly-calendar.js?v=6"></script>
   <!-- <script src="js/app.js?v=38"></script> -->
-  <script src="js/app.js?v=49"></script>
+  <script src="js/app.js?v=53"></script>
   <!-- <script src="js/planner.js?v=13"></script> -->
-  <script src="js/planner.js?v=21"></script>
+  <script src="js/planner.js?v=25"></script>
   <script src="js/monthly-summary.js?v=2"></script>
   <!-- <script src="js/debts.js?v=4"></script> -->
   <!-- <script src="js/debts.js?v=5"></script> -->

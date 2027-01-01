@@ -3,6 +3,7 @@ let plannerEvents = [];
 let plannerItems = [];
 let plannerRecords = [];
 let plannerDebts = [];
+let plannerRecurringIncomeTemplates = [];
 let plannerUpcomingOccurrences = [];
 let plannerPriceCharts = new Map();
 let plannerExpandedItems = new Set();
@@ -123,13 +124,68 @@ function plannerIsValidDate(value) {
         date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
 }
 
-function plannerGetMonthOccurrences(events, year, month, includeSkipped = false) {
+function plannerGetMonthOccurrences(events, year, month, includeSkipped = false, includeExpectedIncome = true) {
     // return events.flatMap(event => plannerGetOccurrences(event, year, month))
     //     .sort((left, right) => left.date.localeCompare(right.date));
     return [
         ...events.flatMap(event => plannerGetOccurrences(event, year, month, includeSkipped)),
-        ...plannerGetDebtMonthOccurrences(plannerDebts, year, month, includeSkipped)
+        ...plannerGetDebtMonthOccurrences(plannerDebts, year, month, includeSkipped),
+        ...(includeExpectedIncome ? plannerGetExpectedIncomeOccurrences(year, month) : [])
     ].sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function plannerGetExpectedIncomeOccurrences(year, month) {
+    const monthStart = new Date(year, month - 1, 1);
+    const monthEnd = new Date(year, month, 0);
+    const occurrences = [];
+    (Array.isArray(plannerRecords) ? plannerRecords : []).forEach(record => {
+        if (record.type !== 'income' || !record.isProjected || record.skipped ||
+            !plannerIsValidDate(record.date)) return;
+        const date = parseDateLocal(record.date);
+        if (date < monthStart || date > monthEnd) return;
+        occurrences.push({
+            date: record.date,
+            event: {
+                id: `expected-income-record-${record.id}`,
+                title: record.projectedSource || record.item || record.category || 'Expected income',
+                type: 'income',
+                amount: Number(record.amount) || 0,
+                frequency: 'once',
+                recurrence: 'Expected income',
+                category: record.category || '',
+                person: record.person || '',
+                isExpectedIncomeProjection: true,
+                expectedIncomeId: record.id,
+                expectedIncomeRecurring: false
+            }
+        });
+    });
+
+    (Array.isArray(plannerRecurringIncomeTemplates) ? plannerRecurringIncomeTemplates : [])
+        .forEach(template => {
+            const day = Number(template.dayOfMonth);
+            const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+            if (!Number.isInteger(day) || day < 1 || day > 31 ||
+                template.ignoredOccurrences?.includes(monthKey)) return;
+            const date = plannerDateFromParts(year, month, day);
+            occurrences.push({
+                date: formatDateLocal(date),
+                event: {
+                    id: `expected-income-recurring-${template.id}-${monthKey}`,
+                    title: template.source || template.category || 'Recurring income',
+                    type: 'income',
+                    amount: Number(template.amount) || 0,
+                    frequency: 'monthly',
+                    recurrence: `Expected income · monthly`,
+                    category: template.category || '',
+                    person: template.person || '',
+                    isExpectedIncomeProjection: true,
+                    expectedIncomeId: template.id,
+                    expectedIncomeRecurring: true
+                }
+            });
+        });
+    return occurrences;
 }
 
 function plannerGetDebtMonthOccurrences(debts, year, month, includeSkipped = false) {
@@ -268,7 +324,8 @@ function plannerGetUpcomingOccurrences(events, fromDate, toDate, includeSkipped 
         months.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
         cursor.setMonth(cursor.getMonth() + 1);
     }
-    return months.flatMap(({ year, month }) => plannerGetMonthOccurrences(events, year, month, includeSkipped))
+    return months.flatMap(({ year, month }) =>
+        plannerGetMonthOccurrences(events, year, month, includeSkipped, false))
         .filter(({ date }) => date >= fromStr && date <= toStr)
         .sort((left, right) => left.date.localeCompare(right.date));
 }
@@ -276,7 +333,7 @@ function plannerGetUpcomingOccurrences(events, fromDate, toDate, includeSkipped 
 function plannerGetUpcomingWidgetRange(today = new Date()) {
     const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const end = new Date(start);
-    end.setDate(end.getDate() + 2);
+    end.setDate(end.getDate() + 3);
     return { start, end };
 }
 
@@ -335,10 +392,15 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
         frequency: event.frequency,
         // recurrence: plannerFrequencyLabel(event),
         recurrence: event.recurrence || plannerFrequencyLabel(event),
+        category: event.category || '',
+        person: event.person || '',
         status: event.status,
         debtId: event.debtId,
         isDebtProjection: event.isDebtProjection,
-        isDebtPaid: event.isDebtPaid
+        isDebtPaid: event.isDebtPaid,
+        isExpectedIncomeProjection: event.isExpectedIncomeProjection,
+        expectedIncomeId: event.expectedIncomeId,
+        expectedIncomeRecurring: event.expectedIncomeRecurring
     }));
     return {
         year,
@@ -370,7 +432,9 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
                 tone: 'primary',
                 isVisible: item => !item.isDebtProjection,
                 closeCardBeforeSelect: true,
-                onSelect: item => plannerEditEvent(item.id)
+                onSelect: item => item.isExpectedIncomeProjection
+                    ? editUpcomingIncome(item.expectedIncomeId, item.expectedIncomeRecurring)
+                    : plannerEditEvent(item.id)
             },
             {
                 id: 'delete',
@@ -379,7 +443,9 @@ function plannerBuildCalendarOptions(year, month, occurrences, totals) {
                 tone: 'danger',
                 isVisible: item => !item.isDebtProjection,
                 closeCardBeforeSelect: true,
-                onSelect: item => plannerDeleteEvent(item.id)
+                onSelect: item => item.isExpectedIncomeProjection
+                    ? deleteUpcomingIncome(item.expectedIncomeId, item.expectedIncomeRecurring)
+                    : plannerDeleteEvent(item.id)
             }
         ],
         onMonthChange: ({ year: nextYear, month: nextMonth }) => {
@@ -881,6 +947,7 @@ async function renderPlanner() {
         plannerSyncMonthControls(year, month);
         plannerEvents = await getAll(STORE_PLANNED_EVENTS);
         plannerDebts = await getAll(STORE_DEBTS);
+        plannerRecurringIncomeTemplates = await getAll(STORE_RECURRING_INCOME);
         plannerItems = await getAll(STORE_TRACKED_ITEMS);
         plannerRecords = await getAll(STORE_RECORDS);
         const occurrences = plannerGetMonthOccurrences(plannerEvents, year, month);
@@ -1376,11 +1443,43 @@ async function plannerUndoUpcoming(date, selectedOccurrence = null) {
         ? [selectedOccurrence]
         : plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
     const completed = occurrences.filter(({ event }) => plannerGetCompletion(event, date));
-    if (!completed.length || !await showConfirm(
-        `Undo ${completed.length === 1 ? 'this recorded transaction' : 'the recorded transactions for this planned date'}?`
+    const skipped = occurrences.filter(occurrence => occurrence.isSkipped);
+    const undoable = [...completed, ...skipped];
+    if (!undoable.length || !await showConfirm(
+        `Undo ${undoable.length === 1 ? 'this planned transaction' : 'these planned transactions'}?`
     )) return;
     try {
-        for (const { event } of completed) {
+        const [plannedEvents, debts] = skipped.length
+            ? await Promise.all([getAll(STORE_PLANNED_EVENTS), getAll(STORE_DEBTS)])
+            : [[], []];
+        for (const occurrence of undoable) {
+            const { event } = occurrence;
+            if (occurrence.isSkipped) {
+                if (event.isDebtProjection) {
+                    const original = debts.find(debt => String(debt.id) === String(event.debtId));
+                    if (!original) throw new Error('The skipped debt payment could not be found.');
+                    const updated = {
+                        ...original,
+                        skippedPlannedOccurrences: { ...(original.skippedPlannedOccurrences || {}) },
+                        updatedAt: new Date().toISOString()
+                    };
+                    delete updated.skippedPlannedOccurrences[date];
+                    await updateRecord(STORE_DEBTS, updated);
+                } else {
+                    const original = plannedEvents.find(item => String(item.id) === String(event.id));
+                    if (!original) throw new Error('The skipped planned event could not be found.');
+                    const updated = {
+                        ...original,
+                        skippedOccurrences: { ...(original.skippedOccurrences || {}) },
+                        updatedAt: new Date().toISOString()
+                    };
+                    delete updated.skippedOccurrences[date];
+                    await updateRecord(STORE_PLANNED_EVENTS, updated);
+                }
+                occurrence.isSkipped = false;
+                continue;
+            }
+
             const completion = plannerGetCompletion(event, date);
             if (completion.kind === 'debt') {
                 await debtUndoPlannedPayment(event.debtId, completion.paymentId);
@@ -1403,7 +1502,7 @@ async function plannerUndoUpcoming(date, selectedOccurrence = null) {
         }
         await refreshData();
         await renderPlanner();
-        showToast('Planned transaction undone.', 'success');
+        showToast('Planned transaction undo complete.', 'success');
     } catch (error) {
         console.error('Failed to undo planned transaction:', error);
         showToast(`Could not undo planned transaction: ${error.message}`, 'error');
@@ -1539,10 +1638,39 @@ function plannerInit() {
         if (event.key === 'Escape' && eventModal.classList.contains('active')) plannerResetEventForm();
         if (event.key === 'Escape' && confirmationModal.classList.contains('active')) plannerCloseConfirmation();
     });
+    let upcomingTouchStart = null;
+    upcomingWidget?.addEventListener('touchstart', event => {
+        upcomingTouchStart = null;
+        const target = event.target instanceof Element ? event.target : null;
+        const row = target?.closest('.upcoming-item');
+        if (!row || target.closest('.upcoming-actions')) return;
+        const touch = event.changedTouches[0];
+        if (!touch) return;
+        upcomingWidget.querySelectorAll('.upcoming-item.is-actions-revealed').forEach(openRow => {
+            if (openRow !== row) openRow.classList.remove('is-actions-revealed');
+        });
+        upcomingTouchStart = { row, x: touch.clientX, y: touch.clientY };
+    }, { passive: true });
+    upcomingWidget?.addEventListener('touchend', event => {
+        if (!upcomingTouchStart) return;
+        const touch = event.changedTouches[0];
+        if (touch) {
+            const deltaX = touch.clientX - upcomingTouchStart.x;
+            const deltaY = touch.clientY - upcomingTouchStart.y;
+            if (Math.abs(deltaX) > 32 && Math.abs(deltaX) > Math.abs(deltaY)) {
+                upcomingTouchStart.row.classList.toggle('is-actions-revealed', deltaX < 0);
+            }
+        }
+        upcomingTouchStart = null;
+    }, { passive: true });
+    upcomingWidget?.addEventListener('touchcancel', () => {
+        upcomingTouchStart = null;
+    }, { passive: true });
     upcomingWidget?.addEventListener('click', async event => {
         if (!(event.target instanceof Element)) return;
         const action = event.target.closest('[data-planned-action]');
         if (!action) return;
+        action.closest('.upcoming-item')?.classList.remove('is-actions-revealed');
         const date = action.getAttribute('data-date');
         const occurrence = plannerUpcomingOccurrences[Number(action.getAttribute('data-occurrence-index'))];
         if (action.getAttribute('data-planned-action') === 'confirm') {
