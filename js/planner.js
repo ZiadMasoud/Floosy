@@ -130,21 +130,27 @@ function plannerGetMonthOccurrences(events, year, month, includeSkipped = false,
     return [
         ...events.flatMap(event => plannerGetOccurrences(event, year, month, includeSkipped)),
         ...plannerGetDebtMonthOccurrences(plannerDebts, year, month, includeSkipped),
-        ...(includeExpectedIncome ? plannerGetExpectedIncomeOccurrences(year, month) : [])
+        ...(includeExpectedIncome ? plannerGetExpectedIncomeOccurrences(year, month, includeSkipped) : [])
     ].sort((left, right) => left.date.localeCompare(right.date));
 }
 
-function plannerGetExpectedIncomeOccurrences(year, month) {
+function plannerGetExpectedIncomeOccurrences(year, month, includeSkipped = false) {
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0);
     const occurrences = [];
+    const receivedRecurringOccurrences = new Set(
+        (Array.isArray(plannerRecords) ? plannerRecords : [])
+            .filter(record => record.type === 'income' && !record.isProjected && record.fromRecurringTemplate)
+            .map(record => `${record.fromRecurringTemplate}:${record.expectedDate || record.date}`)
+    );
     (Array.isArray(plannerRecords) ? plannerRecords : []).forEach(record => {
-        if (record.type !== 'income' || !record.isProjected || record.skipped ||
+        if (record.type !== 'income' || !record.isProjected || (record.skipped && !includeSkipped) ||
             !plannerIsValidDate(record.date)) return;
         const date = parseDateLocal(record.date);
         if (date < monthStart || date > monthEnd) return;
         occurrences.push({
             date: record.date,
+            isSkipped: Boolean(record.skipped),
             event: {
                 id: `expected-income-record-${record.id}`,
                 title: record.projectedSource || record.item || record.category || 'Expected income',
@@ -165,11 +171,15 @@ function plannerGetExpectedIncomeOccurrences(year, month) {
         .forEach(template => {
             const day = Number(template.dayOfMonth);
             const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+            const isSkipped = template.ignoredOccurrences?.includes(monthKey) || false;
             if (!Number.isInteger(day) || day < 1 || day > 31 ||
-                template.ignoredOccurrences?.includes(monthKey)) return;
+                (isSkipped && !includeSkipped)) return;
             const date = plannerDateFromParts(year, month, day);
+            const dateString = formatDateLocal(date);
+            if (receivedRecurringOccurrences.has(`${template.id}:${dateString}`)) return;
             occurrences.push({
-                date: formatDateLocal(date),
+                date: dateString,
+                isSkipped,
                 event: {
                     id: `expected-income-recurring-${template.id}-${monthKey}`,
                     title: template.source || template.category || 'Recurring income',
@@ -1253,8 +1263,7 @@ function plannerRenderConfirmationDetails() {
 }
 
 function plannerOpenConfirmation(date) {
-    const occurrences = plannerUpcomingOccurrences.filter(occurrence =>
-        occurrence.date === date && !occurrence.event.isExpectedIncomeProjection);
+    const occurrences = plannerUpcomingOccurrences.filter(occurrence => occurrence.date === date);
     if (!occurrences.length) return;
 
     plannerPendingConfirmation = { date, occurrences };
@@ -1416,6 +1425,18 @@ async function plannerConfirmUpcoming(occurrence) {
     );
     if (actionButton) actionButton.disabled = true;
     try {
+        if (occurrence.event.isExpectedIncomeProjection) {
+            if (typeof collectIncome !== 'function') {
+                throw new Error('Expected income collection is unavailable.');
+            }
+            plannerCloseConfirmation();
+            collectIncome(
+                occurrence.event.expectedIncomeId,
+                occurrence.event.expectedIncomeRecurring,
+                date
+            );
+            return;
+        }
         const completion = await plannerCreateConfirmedOccurrence(occurrence, date);
         if (completion.kind === 'debt') {
             occurrence.event.isDebtPaid = true;
@@ -1450,13 +1471,35 @@ async function plannerUndoUpcoming(date, selectedOccurrence = null) {
         `Undo ${undoable.length === 1 ? 'this planned transaction' : 'these planned transactions'}?`
     )) return;
     try {
-        const [plannedEvents, debts] = skipped.length
-            ? await Promise.all([getAll(STORE_PLANNED_EVENTS), getAll(STORE_DEBTS)])
-            : [[], []];
+        const [plannedEvents, debts, records, recurringIncomeTemplates] = skipped.length
+            ? await Promise.all([
+                getAll(STORE_PLANNED_EVENTS),
+                getAll(STORE_DEBTS),
+                getAll(STORE_RECORDS),
+                getAll(STORE_RECURRING_INCOME)
+            ])
+            : [[], [], [], []];
         for (const occurrence of undoable) {
             const { event } = occurrence;
             if (occurrence.isSkipped) {
-                if (event.isDebtProjection) {
+                if (event.isExpectedIncomeProjection && event.expectedIncomeRecurring) {
+                    const original = recurringIncomeTemplates.find(item =>
+                        String(item.id) === String(event.expectedIncomeId));
+                    if (!original) throw new Error('The skipped expected income could not be found.');
+                    const monthKey = date.slice(0, 7);
+                    const updated = {
+                        ...original,
+                        ignoredOccurrences: (original.ignoredOccurrences || [])
+                            .filter(ignoredMonth => ignoredMonth !== monthKey),
+                        updatedAt: new Date().toISOString()
+                    };
+                    await updateRecord(STORE_RECURRING_INCOME, updated);
+                } else if (event.isExpectedIncomeProjection) {
+                    const original = records.find(item =>
+                        String(item.id) === String(event.expectedIncomeId));
+                    if (!original) throw new Error('The skipped expected income could not be found.');
+                    await updateRecord(STORE_RECORDS, { ...original, skipped: false });
+                } else if (event.isDebtProjection) {
                     const original = debts.find(debt => String(debt.id) === String(event.debtId));
                     if (!original) throw new Error('The skipped debt payment could not be found.');
                     const updated = {
@@ -1523,12 +1566,37 @@ async function plannerSkipUpcoming(date, selectedOccurrence = null) {
 
     const updatedItems = [];
     try {
-        const [plannedEvents, debts] = await Promise.all([
+        const [plannedEvents, debts, records, recurringIncomeTemplates] = await Promise.all([
             getAll(STORE_PLANNED_EVENTS),
-            getAll(STORE_DEBTS)
+            getAll(STORE_DEBTS),
+            getAll(STORE_RECORDS),
+            getAll(STORE_RECURRING_INCOME)
         ]);
         for (const { event } of pending) {
-            if (event.isDebtProjection) {
+            if (event.isExpectedIncomeProjection) {
+                if (event.expectedIncomeRecurring) {
+                    const original = recurringIncomeTemplates.find(item =>
+                        String(item.id) === String(event.expectedIncomeId));
+                    if (!original) throw new Error('The expected income could not be found.');
+                    const monthKey = date.slice(0, 7);
+                    const updated = {
+                        ...original,
+                        ignoredOccurrences: [...new Set([
+                            ...(original.ignoredOccurrences || []),
+                            monthKey
+                        ])],
+                        updatedAt: new Date().toISOString()
+                    };
+                    await updateRecord(STORE_RECURRING_INCOME, updated);
+                    updatedItems.push({ store: STORE_RECURRING_INCOME, original });
+                } else {
+                    const original = records.find(item =>
+                        String(item.id) === String(event.expectedIncomeId));
+                    if (!original) throw new Error('The expected income could not be found.');
+                    await updateRecord(STORE_RECORDS, { ...original, skipped: true });
+                    updatedItems.push({ store: STORE_RECORDS, original });
+                }
+            } else if (event.isDebtProjection) {
                 const original = debts.find(debt => String(debt.id) === String(event.debtId));
                 if (!original) throw new Error('The planned debt payment could not be found.');
                 const updated = {

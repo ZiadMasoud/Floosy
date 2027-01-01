@@ -37,6 +37,8 @@ async function run() {
                 ? records
                 : storeName === 'savingsTransactions'
                     ? savingsTransactions
+                    : storeName === 'recurringIncome'
+                        ? recurringIncomeTemplates
                     : storeName === 'debts'
                         ? debts
                         : plannedEvents;
@@ -49,6 +51,8 @@ async function run() {
                 ? records
                 : storeName === 'savingsTransactions'
                     ? savingsTransactions
+                    : storeName === 'recurringIncome'
+                        ? recurringIncomeTemplates
                     : storeName === 'debts'
                         ? debts
                         : plannedEvents;
@@ -61,6 +65,8 @@ async function run() {
             ? plannedEvents
             : storeName === 'recurringIncome'
                 ? recurringIncomeTemplates
+                : storeName === 'records'
+                    ? records
                 : debts,
         remove: async () => {},
         showConfirm: async () => true,
@@ -259,6 +265,118 @@ async function run() {
             ['2027-01-31', 'Monthly contract', 'Freelance', 'Sam', true]
         ]
     );
+    const expectedIncomeIncludingSkipped = context.plannerTestApi.plannerGetMonthOccurrences(
+        [],
+        2027,
+        1,
+        true
+    );
+    assert.deepEqual(
+        Array.from(expectedIncomeIncludingSkipped, occurrence => occurrence.date),
+        ['2027-01-15', '2027-01-31']
+    );
+    context.plannerTestApi.setExpectedIncome(
+        [{
+            id: 107,
+            type: 'income',
+            date: '2027-01-15',
+            expectedDate: '2027-01-31',
+            fromRecurringTemplate: 102
+        }],
+        [{
+            id: 102,
+            source: 'Monthly contract',
+            dayOfMonth: 31,
+            amount: 250
+        }]
+    );
+    assert.equal(
+        context.plannerTestApi.plannerGetMonthOccurrences([], 2027, 1).length,
+        0
+    );
+    const skippedOneTimeIncome = {
+        id: 105,
+        type: 'income',
+        date: '2027-01-03',
+        isProjected: true,
+        projectedSource: 'One-time expected',
+        amount: 125
+    };
+    const skippedRecurringTemplate = {
+        id: 106,
+        source: 'Monthly expected',
+        dayOfMonth: 4,
+        amount: 225
+    };
+    records.push(skippedOneTimeIncome);
+    recurringIncomeTemplates.push(skippedRecurringTemplate);
+    context.plannerTestApi.setExpectedIncome(
+        [skippedOneTimeIncome],
+        [skippedRecurringTemplate]
+    );
+    const expectedIncomeToSkip = context.plannerTestApi.plannerGetUpcomingOccurrences(
+        [],
+        new Date(2027, 0, 1),
+        new Date(2027, 0, 4),
+        true
+    );
+    context.plannerTestApi.setUpcoming(expectedIncomeToSkip);
+    await context.plannerTestApi.plannerSkipUpcoming('2027-01-03', expectedIncomeToSkip[0]);
+    assert.equal(records.find(record => record.id === 105).skipped, true);
+    context.plannerTestApi.setExpectedIncome(
+        records.filter(record => record.isProjected),
+        recurringIncomeTemplates
+    );
+    const skippedIncomeVisible = context.plannerTestApi.plannerGetUpcomingOccurrences(
+        [],
+        new Date(2027, 0, 1),
+        new Date(2027, 0, 4),
+        true
+    );
+    assert.deepEqual(
+        Array.from(skippedIncomeVisible, occurrence => [occurrence.date, occurrence.isSkipped]),
+        [['2027-01-03', true], ['2027-01-04', false]]
+    );
+    await context.plannerTestApi.plannerUndoUpcoming('2027-01-03', expectedIncomeToSkip[0]);
+    assert.equal(records.find(record => record.id === 105).skipped, false);
+    await context.plannerTestApi.plannerSkipUpcoming('2027-01-04', expectedIncomeToSkip[1]);
+    assert.equal(recurringIncomeTemplates[0].ignoredOccurrences[0], '2027-01');
+    context.plannerTestApi.setExpectedIncome(
+        records.filter(record => record.isProjected),
+        recurringIncomeTemplates
+    );
+    const skippedRecurringVisible = context.plannerTestApi.plannerGetUpcomingOccurrences(
+        [],
+        new Date(2027, 0, 1),
+        new Date(2027, 0, 4),
+        true
+    );
+    assert.deepEqual(
+        Array.from(skippedRecurringVisible, occurrence => [occurrence.date, occurrence.isSkipped]),
+        [['2027-01-03', false], ['2027-01-04', true]]
+    );
+    await context.plannerTestApi.plannerUndoUpcoming('2027-01-04', expectedIncomeToSkip[1]);
+    assert.equal(recurringIncomeTemplates[0].ignoredOccurrences.length, 0);
+    context.plannerTestApi.setExpectedIncome(
+        [{
+            id: 101,
+            type: 'income',
+            date: '2027-01-15',
+            isProjected: true,
+            projectedSource: 'Expected paycheck',
+            amount: 500,
+            category: 'Salary',
+            person: 'Alex'
+        }],
+        [{
+            id: 102,
+            source: 'Monthly contract',
+            dayOfMonth: 31,
+            amount: 250,
+            category: 'Freelance',
+            person: 'Sam'
+        }]
+    );
     assert.equal(
         context.plannerTestApi.plannerGetTotals(expectedIncomeOccurrences).income,
         750
@@ -360,6 +478,7 @@ async function run() {
     console.log('PASS Widget range includes today and the following three days');
     console.log('PASS Skipped occurrences remain available to the widget');
     console.log('PASS One-time and recurring expected income appear in planned cashflow and the widget range');
+    console.log('PASS Expected income Skip and Undo update their stored occurrence');
 }
 
 run().catch(error => {

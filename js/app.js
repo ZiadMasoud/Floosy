@@ -9856,7 +9856,6 @@ async function renderUpcomingWidget() {
             const isCompleted = Boolean(plannerGetCompletion(event, date));
             const isSkipped = Boolean(occurrence.isSkipped);
             const isDone = isCompleted || isSkipped;
-            const isExpectedIncome = Boolean(event.isExpectedIncomeProjection);
             const isIncome = getFlowType(event) === 'income';
             const amountLabel = `<span class="currency-sign ${isIncome ? 'positive' : 'negative'}" data-privacy-value>${isIncome ? '+' : '−'}$${formatCurrency(Number(event.amount) || 0)}</span>`;
             const itemLabel = event.title || event.category ||
@@ -9869,9 +9868,7 @@ async function renderUpcomingWidget() {
                 <span class="upcoming-amount">${amountLabel}</span>
               </div>
               <span class="upcoming-actions">
-                ${isExpectedIncome
-                    ? '<span class="upcoming-status">Expected</span>'
-                    : isDone
+                ${isDone
                     ? `<span class="upcoming-status">${isSkipped ? 'Skipped' : 'Confirmed'}</span>
                        <button type="button" class="btn btn-outline upcoming-action-undo" data-planned-action="undo" data-occurrence-index="${index}" data-date="${date}" aria-label="Undo ${plannerEscape(itemLabel)}">
                          <i class="fas fa-undo" aria-hidden="true"></i><span class="upcoming-action-label">Undo</span>
